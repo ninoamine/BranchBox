@@ -154,3 +154,37 @@ func TestLockIsExclusive(t *testing.T) {
 		again()
 	}
 }
+
+func TestBehind(t *testing.T) {
+	origin, clone := t.TempDir(), t.TempDir()
+	git := func(dir string, args ...string) {
+		t.Helper()
+		args = append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)
+		if _, err := output(t.Context(), dir, "git", args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(origin, "init", "-q", "-b", "main")
+	git(origin, "commit", "-q", "--allow-empty", "-m", "one")
+	git(clone, "clone", "-q", origin, ".")
+	git(clone, "branch", "--no-track", "local")
+	r := &repo{root: clone}
+	if b := r.behind(t.Context(), "main"); b != "" {
+		t.Errorf("up to date, got %q", b)
+	}
+	git(origin, "commit", "-q", "--allow-empty", "-m", "two")
+	git(clone, "fetch", "-q")
+	if b := r.behind(t.Context(), "main"); !strings.Contains(b, "missing 1 commit") || !strings.HasSuffix(b, "git pull") {
+		t.Errorf("checked out: got %q", b)
+	}
+	git(clone, "checkout", "-q", "local")
+	b := r.behind(t.Context(), "main")
+	_, fix, _ := strings.Cut(b, "to update it: git ")
+	git(clone, strings.Fields(fix)...) // the suggested command must work
+	if b := r.behind(t.Context(), "main"); b != "" {
+		t.Errorf("after the fix: got %q", b)
+	}
+	if b := r.behind(t.Context(), "local"); b != "" {
+		t.Errorf("no upstream: got %q", b)
+	}
+}

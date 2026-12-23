@@ -37,6 +37,24 @@ func (r *repo) commit(ctx context.Context, branch string) (string, error) {
 	return "", fmt.Errorf("no local branch named %q", branch)
 }
 
+// behind says how to update a branch that lacks commits its upstream had at the
+// last fetch. It returns "" when there are none, or no upstream.
+func (r *repo) behind(ctx context.Context, branch string) string {
+	up, err := output(ctx, r.root, "git", "for-each-ref", "--format=%(upstream:short)", "refs/heads/"+branch)
+	if err != nil || up == "" {
+		return ""
+	}
+	n, err := output(ctx, r.root, "git", "rev-list", "--count", "refs/heads/"+branch+".."+up)
+	if err != nil || n == "0" {
+		return ""
+	}
+	fix := "git fetch . " + up + ":" + branch
+	if head, _ := output(ctx, r.root, "git", "branch", "--show-current"); head == branch {
+		fix = "git pull"
+	}
+	return fmt.Sprintf("your local %s is missing %s commit(s) from %s; to update it: %s", branch, n, up, fix)
+}
+
 // checkout puts commit in dir, a clone of its own, so the user's repository
 // and checkout are never touched. A clone, unlike a worktree, has a real .git
 // folder, which builds that read the version from Git need inside the image.

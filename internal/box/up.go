@@ -58,6 +58,9 @@ func (m *Manager) Up(ctx context.Context, branch string, fresh bool) error {
 
 	src := filepath.Join(m.dir(name), "src")
 	m.logf("Checking out %s at %.7s", branch, commit)
+	if b := r.behind(ctx, branch); b != "" {
+		m.logf("warning: %s", b)
+	}
 	s.Commit = commit
 	if err := m.save(s); err != nil { // from here on, delete can clean up
 		return err
