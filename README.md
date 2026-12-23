@@ -1,1 +1,94 @@
 # BranchBox
+
+BranchBox gives every Git branch its own disposable environment: a running app,
+its own URL and its own databases. Test branches side by side, and try a
+migration before it reaches a database you care about.
+
+```
+$ branchbox up feature/login
+feature/login is up: http://feature-login.localhost:8080
+
+$ branchbox list
+BRANCH          COMMIT    STATUS    URL
+feature/login   a24dc2c   running   http://feature-login.localhost:8080
+new-schema      547b698   failed    -
+
+$ branchbox down feature/login      # remove the containers, keep the databases
+$ branchbox delete feature/login    # remove everything, databases included
+```
+
+Version 1 runs on your own machine, with Docker only.
+
+## Install
+
+You need Git, Docker with Compose (Docker Desktop with WSL integration works),
+and Go 1.26 or later to build it. On Windows, run it inside WSL.
+
+```
+go install github.com/ninoamine/branchbox/cmd/branchbox@latest
+```
+
+## Set up a project
+
+BranchBox uses the `docker-compose.yml` you already have. Add a `branchbox.yml`
+next to it:
+
+```yaml
+web:
+  service: app          # the Compose service that serves HTTP
+  port: 3000            # the port it listens on inside the container
+  health: /healthz      # optional: wait until this path answers below 400
+databases: [postgres, valkey]
+```
+
+Optional settings:
+
+```yaml
+migrate:                # for apps that do not migrate when they start
+  service: app          # a new container of this service, which needs a shell
+  command: npm run migrate
+seed:                   # runs once, when the databases are new
+  service: postgres     # inside this running service
+  command: psql -v ON_ERROR_STOP=1 -U app -d app
+  file: db/seed.sql     # optional: given to the command as its input
+compose: [compose.yml, compose.dev.yml]   # default: what docker compose finds
+timeout: 2m             # how long the app may take to answer
+```
+
+If a branch has no `branchbox.yml`, the one in your repository's root is used.
+
+## How it works
+
+- **Code:** `up` runs the branch's latest *local commit*, from a clone of its
+  own. Your checkout is not touched, and uncommitted changes are not included.
+  The `.env` file in your repository's root is copied along.
+- **Databases:** they start empty and are filled by your migrations and seed.
+  Running `up` again rebuilds the app and keeps the data; `up --fresh` wipes the
+  branch's volumes first. Services listed under `databases` always get a volume
+  per branch. BranchBox refuses to start if one would write to storage that
+  other branches share. PostgreSQL and Valkey are the tested ones.
+- **Migrations:** if one fails, `up` fails, prints the logs and exits with 1.
+  The databases stay as they are, so you can look at them.
+- **Isolation:** each branch has its own containers, network, volumes and image
+  tags. Published `ports` are dropped, so branches never compete for one. To
+  reach a database, use for example
+  `docker exec -it branchbox-feature-login-postgres-1 psql -U app`.
+- **URLs:** one small nginx container listens on `127.0.0.1:8080` and forwards
+  `<branch>.localhost` to the right app. It is removed when no branch runs.
+  Two repositories cannot both use the same branch name at the same time.
+
+What is outside the Compose project is not isolated: a cluster, a cloud account
+or a folder outside the repository that your app uses is the same for all
+branches.
+
+| Variable | Meaning |
+| --- | --- |
+| `BRANCHBOX_PORT` | Port of the URLs (default `8080`) |
+| `BRANCHBOX_HOME` | Where clones and state are kept (default `~/.local/share/branchbox`) |
+
+## Develop
+
+```
+go test ./...
+BRANCHBOX_E2E=1 go test ./...   # also runs a real app in Docker
+```
