@@ -2,6 +2,8 @@ package box
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +154,39 @@ func TestLockIsExclusive(t *testing.T) {
 		t.Fatal(err)
 	} else {
 		again()
+	}
+}
+
+func TestCopyDump(t *testing.T) {
+	m := &Manager{home: t.TempDir()}
+	s := &state{Name: "a"}
+	if err := os.MkdirAll(m.dir(s.Name), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "x.dump")
+	for text, ok := range map[string]bool{"PGDMP rows": true, "": false, "-- PostgreSQL database dump\n": false} {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		tmp, err := m.copyDump(s, file)
+		if !ok {
+			if err == nil || !strings.Contains(err.Error(), "pg_dump -Fc") {
+				t.Errorf("%q: got %v", text, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(tmp); string(got) != text {
+			t.Errorf("copied %q, want %q", got, text)
+		}
+		if fi, err := os.Stat(tmp); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("others can read the dump: %v %v", fi, err)
+		}
+	}
+	if left, _ := os.ReadDir(m.dir(s.Name)); len(left) != 1 {
+		t.Errorf("a refused file leaves something behind: %v", left)
 	}
 }
 

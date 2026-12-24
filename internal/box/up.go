@@ -13,8 +13,9 @@ import (
 	"time"
 )
 
-// Up builds and starts the branch's latest local commit.
-func (m *Manager) Up(ctx context.Context, branch string, fresh bool) error {
+// Up builds and starts the branch's latest local commit. data is a PostgreSQL
+// dump for its new databases, or "" for the one it was given before, if any.
+func (m *Manager) Up(ctx context.Context, branch string, fresh bool, data string) error {
 	r, err := openRepo(ctx)
 	if err != nil {
 		return err
@@ -39,21 +40,37 @@ func (m *Manager) Up(ctx context.Context, branch string, fresh bool) error {
 	s, err := m.load(name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		s = &state{Name: name, Branch: branch, GitDir: r.gitDir}
+		s = &state{Name: name, Branch: branch, GitDir: r.gitDir, Empty: true}
 	case err != nil:
 		return err
 	case s.GitDir != r.gitDir || s.Branch != branch:
 		return fmt.Errorf("the name %q is taken by the branch %q of %s; remove that one first with: branchbox delete %s",
 			name, s.Branch, filepath.Dir(s.GitDir), s.Name)
 	}
+	if data != "" && !fresh && !s.Empty {
+		return fmt.Errorf("%s already has databases; to replace them with this data: branchbox up %s --data %s --fresh", branch, branch, data)
+	}
 	if err := os.MkdirAll(m.dir(name), 0o700); err != nil {
 		return err
+	}
+	dump := ""
+	if data != "" {
+		if dump, err = m.copyDump(s, data); err != nil {
+			return err
+		}
+		defer os.Remove(dump) // gone already once it is renamed
 	}
 	if fresh {
 		if err := m.wipe(ctx, s); err != nil {
 			return err
 		}
-		s.Ready = false
+		s.Ready, s.Empty = false, true
+	}
+	if dump != "" {
+		if err := os.Rename(dump, m.dumpPath(s)); err != nil {
+			return err
+		}
+		s.Data = filepath.Base(data)
 	}
 
 	src := filepath.Join(m.dir(name), "src")
@@ -179,15 +196,27 @@ func (m *Manager) prepare(ctx context.Context, s *state, cfg *Config, src string
 	return m.writeCompose(s, f)
 }
 
-// start brings the services up in order: databases, migrations, app, seed.
+// start brings the services up in order: databases, data, migrations, app, seed.
 func (m *Manager) start(ctx context.Context, s *state, cfg *Config, src string) error {
-	if c := cfg.Migrate; c != nil {
-		if len(cfg.Databases) > 0 {
-			m.logf("Starting databases")
-			if err := m.compose(ctx, s, append([]string{"up", "-d", "--wait"}, cfg.Databases...)...); err != nil {
-				return m.explain(ctx, s, err)
-			}
+	fill := s.Empty && s.Data != ""
+	if len(cfg.Databases) > 0 && (cfg.Migrate != nil || fill) {
+		m.logf("Starting databases")
+		if err := m.compose(ctx, s, append([]string{"up", "-d", "--wait"}, cfg.Databases...)...); err != nil {
+			return m.explain(ctx, s, err)
 		}
+	}
+	if fill {
+		if err := m.fill(ctx, s, cfg); err != nil {
+			return err
+		}
+	}
+	if s.Empty {
+		s.Empty = false
+		if err := m.save(s); err != nil {
+			return err
+		}
+	}
+	if c := cfg.Migrate; c != nil {
 		m.logf("Running migrations")
 		if err := m.compose(ctx, s, "run", "--rm", "-T", "--no-deps", "--entrypoint", "sh", c.Service, "-c", c.Command); err != nil {
 			return fmt.Errorf("the migrations failed on %s (their output is above): %w", s.Branch, err)
@@ -203,7 +232,7 @@ func (m *Manager) start(ctx context.Context, s *state, cfg *Config, src string) 
 	if err := m.waitReady(ctx, s, cfg); err != nil {
 		return m.explain(ctx, s, err)
 	}
-	if cfg.Seed != nil && !s.Ready {
+	if cfg.Seed != nil && !s.Ready && s.Data == "" {
 		m.logf("Seeding")
 		if err := m.seed(ctx, s, cfg.Seed, src); err != nil {
 			return fmt.Errorf("the seed failed; after fixing it, start again with --fresh: %w", err)

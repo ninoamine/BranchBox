@@ -46,6 +46,11 @@ type state struct {
 	// Ready is set by the first successful start. Until then the databases
 	// count as new, and the seed still has to run.
 	Ready bool `json:"ready"`
+	// Empty is set until the databases first start. Only then is a dump
+	// restored, so that it never replaces data that a branch already has.
+	Empty bool `json:"empty"`
+	// Data is the name of the dump that new databases start with, if any.
+	Data string `json:"data,omitempty"`
 }
 
 func (s *state) project() string { return "branchbox-" + s.Name }
