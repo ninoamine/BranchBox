@@ -39,7 +39,7 @@ func (m *Manager) Up(ctx context.Context, branch string, fresh bool) error {
 	s, err := m.load(name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		s = &state{Name: name, Branch: branch, GitDir: r.gitDir}
+		s = &state{Name: name, Branch: branch, GitDir: r.gitDir, Empty: true}
 	case err != nil:
 		return err
 	case s.GitDir != r.gitDir || s.Branch != branch:
@@ -53,7 +53,7 @@ func (m *Manager) Up(ctx context.Context, branch string, fresh bool) error {
 		if err := m.wipe(ctx, s); err != nil {
 			return err
 		}
-		s.Ready = false
+		s.Ready, s.Empty, s.Data = false, true, ""
 	}
 
 	src := filepath.Join(m.dir(name), "src")
@@ -82,7 +82,7 @@ func (m *Manager) Up(ctx context.Context, branch string, fresh bool) error {
 	if err := m.prepare(ctx, s, cfg, src); err != nil {
 		return err
 	}
-	if err := m.start(ctx, s, cfg, src); err != nil {
+	if err := m.start(ctx, s, cfg, src, m.dumpPath(r)); err != nil {
 		return err
 	}
 	s.Ready = true
@@ -179,15 +179,40 @@ func (m *Manager) prepare(ctx context.Context, s *state, cfg *Config, src string
 	return m.writeCompose(s, f)
 }
 
-// start brings the services up in order: databases, migrations, app, seed.
-func (m *Manager) start(ctx context.Context, s *state, cfg *Config, src string) error {
-	if c := cfg.Migrate; c != nil {
-		if len(cfg.Databases) > 0 {
-			m.logf("Starting databases")
-			if err := m.compose(ctx, s, append([]string{"up", "-d", "--wait"}, cfg.Databases...)...); err != nil {
-				return m.explain(ctx, s, err)
-			}
+// start brings the services up in order: databases, data, migrations, app, seed.
+func (m *Manager) start(ctx context.Context, s *state, cfg *Config, src, dump string) error {
+	data, err := dumpID(dump)
+	if err != nil {
+		return err
+	}
+	if !s.Empty && data != "" && data != s.Data {
+		m.logf("note: %s keeps its databases; to start from the loaded data instead: branchbox up %s --fresh", s.Branch, s.Branch)
+	}
+	fill := s.Empty && data != ""
+	if len(cfg.Databases) > 0 && (cfg.Migrate != nil || fill) {
+		m.logf("Starting databases")
+		if err := m.compose(ctx, s, append([]string{"up", "-d", "--wait"}, cfg.Databases...)...); err != nil {
+			return m.explain(ctx, s, err)
 		}
+	}
+	if fill {
+		found, err := m.fill(ctx, s, cfg, dump)
+		if err != nil {
+			return err
+		}
+		if found {
+			s.Data = data
+		} else {
+			m.logf("warning: the loaded data is not used, because %s lists no PostgreSQL under databases", ConfigFile)
+		}
+	}
+	if s.Empty {
+		s.Empty = false
+		if err := m.save(s); err != nil {
+			return err
+		}
+	}
+	if c := cfg.Migrate; c != nil {
 		m.logf("Running migrations")
 		if err := m.compose(ctx, s, "run", "--rm", "-T", "--no-deps", "--entrypoint", "sh", c.Service, "-c", c.Command); err != nil {
 			return fmt.Errorf("the migrations failed on %s (their output is above): %w", s.Branch, err)
@@ -203,7 +228,7 @@ func (m *Manager) start(ctx context.Context, s *state, cfg *Config, src string) 
 	if err := m.waitReady(ctx, s, cfg); err != nil {
 		return m.explain(ctx, s, err)
 	}
-	if cfg.Seed != nil && !s.Ready {
+	if cfg.Seed != nil && !s.Ready && s.Data == "" {
 		m.logf("Seeding")
 		if err := m.seed(ctx, s, cfg.Seed, src); err != nil {
 			return fmt.Errorf("the seed failed; after fixing it, start again with --fresh: %w", err)

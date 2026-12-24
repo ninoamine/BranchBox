@@ -181,6 +181,51 @@ func TestEndToEnd(t *testing.T) {
 	must(m.Up(ctx, "e2e-main", false))
 	want("e2e-main", "hello 2")
 
+	// A dump with real rows. The branch keeps its databases until --fresh.
+	in("db", "psql", "-U", "postgres", "-c", "CREATE ROLE owner; ALTER TABLE seeded OWNER TO owner; INSERT INTO seeded VALUES (3), (4), (5); UPDATE greeting SET word = 'real'")
+	dump, err := exec.Command("docker", "exec", "branchbox-e2e-main-db-1", "pg_dump", "-U", "postgres", "-Fc").Output()
+	must(err)
+	write("sample.dump", string(dump))
+	must(m.LoadData(ctx, "sample.dump"))
+	log.Reset()
+	must(m.Up(ctx, "e2e/other", false))
+	want("e2e-other", "bonjour 2")
+	if !strings.Contains(log.String(), "--fresh") {
+		t.Fatalf("no hint that the data is not used:\n%s", log.String())
+	}
+	// Restored first, then migrated; the seed does not run.
+	must(m.Up(ctx, "e2e/other", true))
+	want("e2e-other", "bonjour 5")
+	must(m.Up(ctx, "e2e-main", true))
+	want("e2e-main", "real 5")
+
+	// A migration that only breaks on existing rows. The fixed branch goes on
+	// with the same database, and the dump is not restored over it.
+	write("migrate.sql", fixture["migrate.sql"]+"ALTER TABLE seeded ADD COLUMN x int NOT NULL;\n")
+	git("commit", "-qam", "break on real rows")
+	log.Reset()
+	if err := m.Up(ctx, "e2e-main", true); err == nil || !strings.Contains(log.String(), `column "x" of relation "seeded" contains null values`) {
+		t.Fatalf("got %v\n%s", err, log.String())
+	}
+	in("db", "psql", "-U", "postgres", "-c", "INSERT INTO seeded VALUES (6)")
+	write("migrate.sql", fixture["migrate.sql"])
+	git("commit", "-qam", "fix it")
+	must(m.Up(ctx, "e2e-main", false))
+	want("e2e-main", "real 6")
+
+	// A damaged dump fails clearly, and the next up tries again.
+	write("bad.dump", string(dump[:len(dump)-200]))
+	must(m.LoadData(ctx, "bad.dump"))
+	if err := m.Up(ctx, "e2e-main", true); err == nil || !strings.Contains(err.Error(), "branchbox data load") {
+		t.Fatalf("got %v", err)
+	}
+	must(m.LoadData(ctx, "sample.dump"))
+	must(m.Up(ctx, "e2e-main", false))
+	want("e2e-main", "real 5")
+	must(m.RemoveData(ctx))
+	must(m.Up(ctx, "e2e-main", true))
+	want("e2e-main", "hello 2")
+
 	// Nothing is left behind.
 	must(m.Delete(ctx, "e2e-main"))
 	must(m.Delete(ctx, "e2e/other"))

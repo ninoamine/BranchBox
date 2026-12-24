@@ -2,6 +2,9 @@ package box
 
 import (
 	"context"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +155,60 @@ func TestLockIsExclusive(t *testing.T) {
 		t.Fatal(err)
 	} else {
 		again()
+	}
+}
+
+func TestData(t *testing.T) {
+	m := &Manager{home: filepath.Join(t.TempDir(), "home"), out: io.Discard, log: io.Discard}
+	repoDir := t.TempDir()
+	t.Chdir(repoDir)
+	if _, err := output(t.Context(), "", "git", "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := openRepo(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(text string) error {
+		t.Helper()
+		if err := os.WriteFile("x.dump", []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return m.LoadData(t.Context(), "x.dump")
+	}
+	if err := m.RemoveData(t.Context()); err == nil {
+		t.Error("removed data that was never loaded")
+	}
+	for _, text := range []string{"PGDMP one", "PGDMP two"} {
+		if err := load(text); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(m.dumpPath(r)); string(got) != text {
+			t.Errorf("stored %q, want %q", got, text)
+		}
+	}
+	for _, text := range []string{"", "-- PostgreSQL database dump\n"} {
+		if err := load(text); err == nil || !strings.Contains(err.Error(), "pg_dump -Fc") {
+			t.Errorf("%q: got %v", text, err)
+		}
+	}
+	if got, _ := os.ReadFile(m.dumpPath(r)); string(got) != "PGDMP two" {
+		t.Errorf("a refused file replaced the data: %q", got)
+	}
+	if fi, err := os.Stat(m.dumpPath(r)); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("others can read the data: %v %v", fi.Mode(), err)
+	}
+	if left, _ := os.ReadDir(filepath.Join(m.home, "data")); len(left) != 1 {
+		t.Errorf("files left: %v", left)
+	}
+	if m.dumpPath(r) == m.dumpPath(&repo{gitDir: "/other/.git"}) {
+		t.Error("two repositories share their data")
+	}
+	if err := m.RemoveData(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := dumpID(m.dumpPath(r)); id != "" || err != nil {
+		t.Errorf("after remove: %q, %v", id, err)
 	}
 }
 

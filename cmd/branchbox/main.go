@@ -20,8 +20,10 @@ usage:
   branchbox list                    show every environment
   branchbox down <branch>           remove the containers, keep the databases
   branchbox delete <branch>         remove everything, databases included
+  branchbox data load <file>        start new branches with a copy of this PostgreSQL dump
+  branchbox data remove             start new branches empty again
 
---fresh wipes the branch's databases before starting.
+--fresh wipes the branch's databases before starting, and loads the data again.
 `
 
 func main() {
@@ -63,6 +65,11 @@ func run(ctx context.Context, args []string) error {
 			}
 			return fmt.Errorf("%s takes no arguments", cmd)
 		}
+	case "data":
+		load := len(names) == 2 && names[0] == "load"
+		if !load && !(len(names) == 1 && names[0] == "remove") {
+			return errors.New("usage: branchbox data load <file>, or: branchbox data remove")
+		}
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		return fmt.Errorf("unknown command %q", cmd)
@@ -79,6 +86,11 @@ func run(ctx context.Context, args []string) error {
 		return m.Down(ctx, names[0])
 	case "delete":
 		return m.Delete(ctx, names[0])
+	case "data":
+		if names[0] == "load" {
+			return m.LoadData(ctx, names[1])
+		}
+		return m.RemoveData(ctx)
 	default:
 		return m.List(ctx)
 	}
