@@ -28,19 +28,28 @@ func output(ctx context.Context, dir, name string, args ...string) (string, erro
 }
 
 func outputIn(ctx context.Context, in io.Reader, dir, name string, args ...string) (string, error) {
-	c := command(ctx, dir, name, args...)
-	var out, errb bytes.Buffer
-	c.Stdin, c.Stdout, c.Stderr = in, &out, &errb
-	if err := c.Run(); err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return "", fmt.Errorf("%s is not installed or not in PATH", name)
-		}
-		if msg := strings.TrimSpace(errb.String()); msg != "" {
-			return "", errors.New(msg)
-		}
-		return "", fmt.Errorf("%s %s: %w", name, args[0], err)
+	var out bytes.Buffer
+	if err := stream(ctx, in, &out, dir, name, args...); err != nil {
+		return "", err
 	}
 	return strings.TrimSpace(out.String()), nil
+}
+
+// stream is outputIn for output that is too large to keep in memory.
+func stream(ctx context.Context, in io.Reader, out io.Writer, dir, name string, args ...string) error {
+	c := command(ctx, dir, name, args...)
+	var errb bytes.Buffer
+	c.Stdin, c.Stdout, c.Stderr = in, out, &errb
+	if err := c.Run(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return fmt.Errorf("%s is not installed or not in PATH", name)
+		}
+		if msg := strings.TrimSpace(errb.String()); msg != "" {
+			return errors.New(msg)
+		}
+		return fmt.Errorf("%s %s: %w", name, args[0], err)
+	}
+	return nil
 }
 
 func docker(ctx context.Context, args ...string) (string, error) {

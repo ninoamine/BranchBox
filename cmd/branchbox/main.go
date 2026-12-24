@@ -23,8 +23,9 @@ usage:
 
 options of up:
   --data <file>   start the branch's new databases with this PostgreSQL dump
-  --fresh         wipe the branch's databases before starting; the branch's dump,
-                  if it has one, is loaded again
+  --from <branch> start them with a copy of another running branch's PostgreSQL
+  --fresh         wipe the branch's databases before starting; the data it was
+                  given with --data or --from, if any, is loaded again
 `
 
 func main() {
@@ -41,24 +42,31 @@ func run(ctx context.Context, args []string) error {
 		fmt.Fprint(os.Stderr, usage)
 		return errors.New("missing command")
 	}
-	cmd, names, fresh, data := args[0], []string(nil), false, ""
+	cmd, names, opts := args[0], []string(nil), box.UpOptions{}
 	for i := 1; i < len(args); i++ {
 		a := args[i]
+		name, value, hasValue := strings.Cut(a, "=")
 		switch {
 		case a == "-h" || a == "--help":
 			cmd = "help"
 		case a == "--fresh" && cmd == "up":
-			fresh = true
-		case (a == "--data" || strings.HasPrefix(a, "--data=")) && cmd == "up":
-			_, file, ok := strings.Cut(a, "=")
-			if !ok && i+1 < len(args) {
+			opts.Fresh = true
+		case (name == "--data" || name == "--from") && cmd == "up":
+			if !hasValue && i+1 < len(args) {
 				i++
-				file = args[i]
+				value = args[i]
 			}
-			if file == "" || (!ok && strings.HasPrefix(file, "-")) {
-				return errors.New("--data needs a file: branchbox up <branch> --data <file>")
+			if value == "" || (!hasValue && strings.HasPrefix(value, "-")) {
+				if name == "--data" {
+					return errors.New("--data needs a file: branchbox up <branch> --data <file>")
+				}
+				return errors.New("--from needs a branch: branchbox up <branch> --from <other branch>")
 			}
-			data = file
+			if name == "--data" {
+				opts.Data = value
+			} else {
+				opts.From = value
+			}
 		case strings.HasPrefix(a, "-"):
 			return fmt.Errorf("unknown option %q for %s", a, cmd)
 		default:
@@ -88,7 +96,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	switch cmd {
 	case "up":
-		return m.Up(ctx, names[0], fresh, data)
+		return m.Up(ctx, names[0], opts)
 	case "down":
 		return m.Down(ctx, names[0])
 	case "delete":

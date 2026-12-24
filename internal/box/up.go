@@ -13,9 +13,19 @@ import (
 	"time"
 )
 
-// Up builds and starts the branch's latest local commit. data is a PostgreSQL
-// dump for its new databases, or "" for the one it was given before, if any.
-func (m *Manager) Up(ctx context.Context, branch string, fresh bool, data string) error {
+// UpOptions are the options of Up. Without Data or From, new databases start
+// with what the branch was given before, if anything.
+type UpOptions struct {
+	Fresh bool   // wipe the databases first
+	Data  string // a PostgreSQL dump file for the new databases
+	From  string // a running branch whose PostgreSQL database is copied
+}
+
+// Up builds and starts the branch's latest local commit.
+func (m *Manager) Up(ctx context.Context, branch string, o UpOptions) error {
+	if o.Data != "" && o.From != "" {
+		return errors.New("use either --data or --from, not both")
+	}
 	r, err := openRepo(ctx)
 	if err != nil {
 		return err
@@ -40,27 +50,39 @@ func (m *Manager) Up(ctx context.Context, branch string, fresh bool, data string
 	s, err := m.load(name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		s = &state{Name: name, Branch: branch, GitDir: r.gitDir, Empty: true}
+		s, err = &state{Name: name, Branch: branch, GitDir: r.gitDir, Empty: true}, nil
 	case err != nil:
 		return err
 	case s.GitDir != r.gitDir || s.Branch != branch:
 		return fmt.Errorf("the name %q is taken by the branch %q of %s; remove that one first with: branchbox delete %s",
 			name, s.Branch, filepath.Dir(s.GitDir), s.Name)
 	}
-	if data != "" && !fresh && !s.Empty {
-		return fmt.Errorf("%s already has databases; to replace them with this data: branchbox up %s --data %s --fresh", branch, branch, data)
+	if (o.Data != "" || o.From != "") && !o.Fresh && !s.Empty {
+		option := "--data " + o.Data
+		if o.From != "" {
+			option = "--from " + o.From
+		}
+		return fmt.Errorf("%s already has databases; to replace them with this data: branchbox up %s %s --fresh", branch, branch, option)
 	}
 	if err := os.MkdirAll(m.dir(name), 0o700); err != nil {
 		return err
 	}
-	dump := ""
-	if data != "" {
-		if dump, err = m.copyDump(s, data); err != nil {
-			return err
-		}
+	dump, source := "", ""
+	switch {
+	case o.Data != "":
+		source = filepath.Base(o.Data)
+		dump, err = m.copyDump(s, o.Data)
+	case o.From != "":
+		source = "the data of " + o.From
+		dump, err = m.dumpBranch(ctx, s, r, o.From)
+	}
+	if err != nil {
+		return err
+	}
+	if dump != "" {
 		defer os.Remove(dump) // gone already once it is renamed
 	}
-	if fresh {
+	if o.Fresh {
 		if err := m.wipe(ctx, s); err != nil {
 			return err
 		}
@@ -70,7 +92,7 @@ func (m *Manager) Up(ctx context.Context, branch string, fresh bool, data string
 		if err := os.Rename(dump, m.dumpPath(s)); err != nil {
 			return err
 		}
-		s.Data = filepath.Base(data)
+		s.Data = source
 	}
 
 	src := filepath.Join(m.dir(name), "src")

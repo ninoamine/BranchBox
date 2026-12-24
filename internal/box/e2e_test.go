@@ -130,8 +130,8 @@ func TestEndToEnd(t *testing.T) {
 	before := anonymous()
 
 	// Two branches side by side, each with its own data.
-	must(m.Up(ctx, "e2e-main", false, ""))
-	must(m.Up(ctx, "e2e/other", false, ""))
+	must(m.Up(ctx, "e2e-main", UpOptions{}))
+	must(m.Up(ctx, "e2e/other", UpOptions{}))
 	want("e2e-main", "hello 2")
 	want("e2e-other", "bonjour 2")
 	want("e2e-nothing", "no running environment")
@@ -142,12 +142,12 @@ func TestEndToEnd(t *testing.T) {
 	must(m.Down(ctx, "e2e-main"))
 	want("e2e-main", "no running environment")
 	want("e2e-other", "bonjour 2")
-	must(m.Up(ctx, "e2e-main", false, ""))
+	must(m.Up(ctx, "e2e-main", UpOptions{}))
 	want("e2e-main", "hello 3")
 	if v := in("cache", "valkey-cli", "get", "k"); v != "kept" {
 		t.Fatalf("Valkey lost its data: %q", v)
 	}
-	must(m.Up(ctx, "e2e-main", true, ""))
+	must(m.Up(ctx, "e2e-main", UpOptions{Fresh: true}))
 	want("e2e-main", "hello 2")
 	if v := in("cache", "valkey-cli", "get", "k"); v != "" {
 		t.Fatalf("--fresh kept Valkey data: %q", v)
@@ -155,10 +155,10 @@ func TestEndToEnd(t *testing.T) {
 
 	// Uncommitted changes are ignored; a broken migration fails with its log.
 	write("migrate.sql", "ALTER TABLE missing ADD COLUMN x int;\n")
-	must(m.Up(ctx, "e2e-main", false, ""))
+	must(m.Up(ctx, "e2e-main", UpOptions{}))
 	git("commit", "-qam", "break the migration")
 	log.Reset()
-	if err := m.Up(ctx, "e2e-main", false, ""); err == nil {
+	if err := m.Up(ctx, "e2e-main", UpOptions{}); err == nil {
 		t.Fatal("a broken migration must fail")
 	}
 	if !strings.Contains(log.String(), `relation "missing" does not exist`) {
@@ -173,12 +173,12 @@ func TestEndToEnd(t *testing.T) {
 	// The same through a migrate command.
 	write(ConfigFile, fixture[ConfigFile]+"migrate: {service: app, command: psql -v ON_ERROR_STOP=1 -f /app/migrate.sql}\n")
 	git("commit", "-qam", "migrate command")
-	if err := m.Up(ctx, "e2e-main", false, ""); err == nil || !strings.Contains(err.Error(), "migrations failed") {
+	if err := m.Up(ctx, "e2e-main", UpOptions{}); err == nil || !strings.Contains(err.Error(), "migrations failed") {
 		t.Fatalf("got %v", err)
 	}
 	write("migrate.sql", fixture["migrate.sql"])
 	git("commit", "-qam", "fix the migration")
-	must(m.Up(ctx, "e2e-main", false, ""))
+	must(m.Up(ctx, "e2e-main", UpOptions{}))
 	want("e2e-main", "hello 2")
 
 	// Two dumps with real rows, a different one for each branch.
@@ -194,18 +194,18 @@ func TestEndToEnd(t *testing.T) {
 	five := dump("five.dump", "INSERT INTO seeded VALUES (4), (5)")
 
 	// A branch that has databases keeps them unless --fresh is given too.
-	if err := m.Up(ctx, "e2e/other", false, "five.dump"); err == nil || !strings.Contains(err.Error(), "--fresh") {
+	if err := m.Up(ctx, "e2e/other", UpOptions{Data: "five.dump"}); err == nil || !strings.Contains(err.Error(), "--fresh") {
 		t.Fatalf("got %v", err)
 	}
-	if err := m.Up(ctx, "e2e/other", true, "seed.sql"); err == nil || !strings.Contains(err.Error(), "pg_dump -Fc") {
+	if err := m.Up(ctx, "e2e/other", UpOptions{Fresh: true, Data: "seed.sql"}); err == nil || !strings.Contains(err.Error(), "pg_dump -Fc") {
 		t.Fatalf("got %v", err)
 	}
 	want("e2e-other", "bonjour 2")
 	// Restored first, then migrated; the seed does not run.
-	must(m.Up(ctx, "e2e/other", true, "five.dump"))
+	must(m.Up(ctx, "e2e/other", UpOptions{Fresh: true, Data: "five.dump"}))
 	want("e2e-other", "bonjour 5")
 	must(m.Delete(ctx, "e2e-main"))
-	must(m.Up(ctx, "e2e-main", false, "three.dump")) // a new branch
+	must(m.Up(ctx, "e2e-main", UpOptions{Data: "three.dump"})) // a new branch
 	want("e2e-main", "real 3")
 
 	// A migration that only breaks on existing rows, tried on the dump that the
@@ -214,22 +214,50 @@ func TestEndToEnd(t *testing.T) {
 	write("migrate.sql", fixture["migrate.sql"]+"ALTER TABLE seeded ADD COLUMN x int NOT NULL;\n")
 	git("commit", "-qam", "break on real rows")
 	log.Reset()
-	if err := m.Up(ctx, "e2e-main", true, ""); err == nil || !strings.Contains(log.String(), `column "x" of relation "seeded" contains null values`) {
+	if err := m.Up(ctx, "e2e-main", UpOptions{Fresh: true}); err == nil || !strings.Contains(log.String(), `column "x" of relation "seeded" contains null values`) {
 		t.Fatalf("got %v\n%s", err, log.String())
 	}
 	in("db", "psql", "-U", "postgres", "-c", "INSERT INTO seeded VALUES (6)")
 	write("migrate.sql", fixture["migrate.sql"])
 	git("commit", "-qam", "fix it")
-	must(m.Up(ctx, "e2e-main", false, ""))
+	must(m.Up(ctx, "e2e-main", UpOptions{}))
 	want("e2e-main", "real 4")
 
 	// A damaged dump fails clearly, and another one can follow without --fresh.
 	write("bad.dump", five[:len(five)-200])
-	if err := m.Up(ctx, "e2e-main", true, "bad.dump"); err == nil || !strings.Contains(err.Error(), "could not load bad.dump") {
+	if err := m.Up(ctx, "e2e-main", UpOptions{Fresh: true, Data: "bad.dump"}); err == nil || !strings.Contains(err.Error(), "could not load bad.dump") {
 		t.Fatalf("got %v", err)
 	}
-	must(m.Up(ctx, "e2e-main", false, "five.dump"))
+	must(m.Up(ctx, "e2e-main", UpOptions{Data: "five.dump"}))
 	want("e2e-main", "real 5")
+
+	// The same without a dump file: straight from a running branch, which stays
+	// as it is.
+	in("db", "psql", "-U", "postgres", "-c", "INSERT INTO seeded VALUES (6), (7)")
+	refused := func(branch string, o UpOptions, text string) {
+		t.Helper()
+		if err := m.Up(ctx, branch, o); err == nil || !strings.Contains(err.Error(), text) {
+			t.Fatalf("got %v, want %q", err, text)
+		}
+	}
+	refused("e2e/other", UpOptions{From: "e2e-main"}, "--from e2e-main --fresh")
+	refused("e2e/other", UpOptions{From: "e2e/other", Fresh: true}, "another branch")
+	refused("e2e/other", UpOptions{From: "missing", Fresh: true}, "no environment")
+	refused("e2e/other", UpOptions{From: "e2e-main", Data: "five.dump"}, "not both")
+	want("e2e-other", "bonjour 5")
+	must(m.Up(ctx, "e2e/other", UpOptions{From: "e2e-main", Fresh: true}))
+	want("e2e-other", "bonjour 7")
+	want("e2e-main", "real 7")
+	must(m.Delete(ctx, "e2e/other"))
+	must(m.Up(ctx, "e2e/other", UpOptions{From: "e2e-main"})) // a new branch
+	want("e2e-other", "bonjour 7")
+
+	// --fresh loads the copy it has, even when the other branch is down.
+	must(m.Down(ctx, "e2e-main"))
+	refused("e2e/other", UpOptions{From: "e2e-main", Fresh: true}, "branchbox up e2e-main")
+	want("e2e-other", "bonjour 7")
+	must(m.Up(ctx, "e2e/other", UpOptions{Fresh: true}))
+	want("e2e-other", "bonjour 7")
 
 	// Nothing is left behind.
 	must(m.Delete(ctx, "e2e-main"))
