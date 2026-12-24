@@ -47,7 +47,7 @@ Optional settings:
 migrate:                # for apps that do not migrate when they start
   service: app          # a new container of this service, which needs a shell
   command: npm run migrate
-seed:                   # runs once, when the databases are new and no data is loaded
+seed:                   # runs once, when the databases are new and no dump is given
   service: postgres     # inside this running service
   command: psql -v ON_ERROR_STOP=1 -U app -d app
   file: db/seed.sql     # optional: given to the command as its input
@@ -59,25 +59,26 @@ If a branch has no `branchbox.yml`, the one in your repository's root is used.
 
 ## Start with real data
 
-An empty database does not show that a migration breaks on existing rows. Give
-BranchBox a PostgreSQL dump once, and every new branch starts with its own copy:
+An empty database does not show that a migration breaks on existing rows. Give a
+branch a PostgreSQL dump, and its database starts with that data:
 
 ```
 pg_dump -Fc my_database > my.dump     # a full dump, not --data-only
-branchbox data load my.dump
-branchbox up feature/login            # restores the dump, then runs the migrations
+branchbox up feature/login --data my.dump
 ```
 
-- A full dump includes the table in which your migration tool records what it
-  has applied, so only the branch's newer migrations run.
-- Running `up` again keeps the branch's database. `up --fresh` restores the dump
-  and runs the migrations again. A branch that existed before `data load` needs
-  `--fresh` once.
-- Each repository has one dump. `data load` replaces it, and `data remove` makes
-  new branches start empty again.
-- BranchBox copies the file to `BRANCHBOX_HOME`, outside your repository, and
-  never connects to the database it came from. Every branch holds a full copy,
-  so remove personal data before you dump a production database.
+- `up` restores the dump first, then runs the branch's migrations. A full dump
+  includes the table in which your migration tool records what it has applied,
+  so only the newer ones run.
+- Each branch has its own data: give every branch the same dump, a different one,
+  or none to start empty.
+- Running `up` again, without `--data`, keeps the branch's database. `up --fresh`
+  restores the same dump and runs the migrations again. To change the dump of a
+  branch that already has databases, use `--data` and `--fresh` together. To go
+  back to empty, `delete` the branch first.
+- BranchBox keeps a copy of the dump in `BRANCHBOX_HOME`, outside your repository,
+  until you `delete` the branch. It never connects to the database the dump came
+  from. Remove personal data before you dump a production database.
 - The dump goes into the first PostgreSQL listed under `databases`, whose
   version must not be older than the one it came from. All tables belong to
   `POSTGRES_USER`; the original owners and permissions are not restored. Valkey
@@ -88,7 +89,7 @@ branchbox up feature/login            # restores the dump, then runs the migrati
 - **Code:** `up` runs the branch's latest *local commit*, from a clone of its
   own. Your checkout is not touched, and uncommitted changes are not included.
   The `.env` file in your repository's root is copied along.
-- **Databases:** they start empty, or with the data you loaded, and are filled by
+- **Databases:** they start empty, or with the dump you give, and are filled by
   your migrations and seed.
   Running `up` again rebuilds the app and keeps the data; `up --fresh` wipes the
   branch's volumes first. Services listed under `databases` always get a volume
@@ -111,7 +112,7 @@ branches.
 | Variable | Meaning |
 | --- | --- |
 | `BRANCHBOX_PORT` | Port of the URLs (default `8080`) |
-| `BRANCHBOX_HOME` | Where clones, state and loaded data are kept (default `~/.local/share/branchbox`) |
+| `BRANCHBOX_HOME` | Where clones, state and dumps are kept (default `~/.local/share/branchbox`) |
 
 ## Develop
 

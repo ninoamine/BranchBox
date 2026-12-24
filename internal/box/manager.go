@@ -49,7 +49,7 @@ type state struct {
 	// Empty is set until the databases first start. Only then is a dump
 	// restored, so that it never replaces data that a branch already has.
 	Empty bool `json:"empty"`
-	// Data is the dump the databases started with, if any.
+	// Data is the name of the dump that new databases start with, if any.
 	Data string `json:"data,omitempty"`
 }
 

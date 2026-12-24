@@ -16,14 +16,15 @@ import (
 const usage = `BranchBox gives every Git branch its own disposable environment.
 
 usage:
-  branchbox up <branch> [--fresh]   build and start the branch's latest local commit
+  branchbox up <branch> [options]   build and start the branch's latest local commit
   branchbox list                    show every environment
   branchbox down <branch>           remove the containers, keep the databases
   branchbox delete <branch>         remove everything, databases included
-  branchbox data load <file>        start new branches with a copy of this PostgreSQL dump
-  branchbox data remove             start new branches empty again
 
---fresh wipes the branch's databases before starting, and loads the data again.
+options of up:
+  --data <file>   start the branch's new databases with this PostgreSQL dump
+  --fresh         wipe the branch's databases before starting; the branch's dump,
+                  if it has one, is loaded again
 `
 
 func main() {
@@ -40,13 +41,24 @@ func run(ctx context.Context, args []string) error {
 		fmt.Fprint(os.Stderr, usage)
 		return errors.New("missing command")
 	}
-	cmd, names, fresh := args[0], []string(nil), false
-	for _, a := range args[1:] {
+	cmd, names, fresh, data := args[0], []string(nil), false, ""
+	for i := 1; i < len(args); i++ {
+		a := args[i]
 		switch {
 		case a == "-h" || a == "--help":
 			cmd = "help"
 		case a == "--fresh" && cmd == "up":
 			fresh = true
+		case (a == "--data" || strings.HasPrefix(a, "--data=")) && cmd == "up":
+			_, file, ok := strings.Cut(a, "=")
+			if !ok && i+1 < len(args) {
+				i++
+				file = args[i]
+			}
+			if file == "" || (!ok && strings.HasPrefix(file, "-")) {
+				return errors.New("--data needs a file: branchbox up <branch> --data <file>")
+			}
+			data = file
 		case strings.HasPrefix(a, "-"):
 			return fmt.Errorf("unknown option %q for %s", a, cmd)
 		default:
@@ -65,11 +77,6 @@ func run(ctx context.Context, args []string) error {
 			}
 			return fmt.Errorf("%s takes no arguments", cmd)
 		}
-	case "data":
-		load := len(names) == 2 && names[0] == "load"
-		if !load && !(len(names) == 1 && names[0] == "remove") {
-			return errors.New("usage: branchbox data load <file>, or: branchbox data remove")
-		}
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		return fmt.Errorf("unknown command %q", cmd)
@@ -81,16 +88,11 @@ func run(ctx context.Context, args []string) error {
 	}
 	switch cmd {
 	case "up":
-		return m.Up(ctx, names[0], fresh)
+		return m.Up(ctx, names[0], fresh, data)
 	case "down":
 		return m.Down(ctx, names[0])
 	case "delete":
 		return m.Delete(ctx, names[0])
-	case "data":
-		if names[0] == "load" {
-			return m.LoadData(ctx, names[1])
-		}
-		return m.RemoveData(ctx)
 	default:
 		return m.List(ctx)
 	}

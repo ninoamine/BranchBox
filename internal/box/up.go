@@ -13,8 +13,9 @@ import (
 	"time"
 )
 
-// Up builds and starts the branch's latest local commit.
-func (m *Manager) Up(ctx context.Context, branch string, fresh bool) error {
+// Up builds and starts the branch's latest local commit. data is a PostgreSQL
+// dump for its new databases, or "" for the one it was given before, if any.
+func (m *Manager) Up(ctx context.Context, branch string, fresh bool, data string) error {
 	r, err := openRepo(ctx)
 	if err != nil {
 		return err
@@ -46,14 +47,30 @@ func (m *Manager) Up(ctx context.Context, branch string, fresh bool) error {
 		return fmt.Errorf("the name %q is taken by the branch %q of %s; remove that one first with: branchbox delete %s",
 			name, s.Branch, filepath.Dir(s.GitDir), s.Name)
 	}
+	if data != "" && !fresh && !s.Empty {
+		return fmt.Errorf("%s already has databases; to replace them with this data: branchbox up %s --data %s --fresh", branch, branch, data)
+	}
 	if err := os.MkdirAll(m.dir(name), 0o700); err != nil {
 		return err
+	}
+	dump := ""
+	if data != "" {
+		if dump, err = m.copyDump(s, data); err != nil {
+			return err
+		}
+		defer os.Remove(dump) // gone already once it is renamed
 	}
 	if fresh {
 		if err := m.wipe(ctx, s); err != nil {
 			return err
 		}
-		s.Ready, s.Empty, s.Data = false, true, ""
+		s.Ready, s.Empty = false, true
+	}
+	if dump != "" {
+		if err := os.Rename(dump, m.dumpPath(s)); err != nil {
+			return err
+		}
+		s.Data = filepath.Base(data)
 	}
 
 	src := filepath.Join(m.dir(name), "src")
@@ -82,7 +99,7 @@ func (m *Manager) Up(ctx context.Context, branch string, fresh bool) error {
 	if err := m.prepare(ctx, s, cfg, src); err != nil {
 		return err
 	}
-	if err := m.start(ctx, s, cfg, src, m.dumpPath(r)); err != nil {
+	if err := m.start(ctx, s, cfg, src); err != nil {
 		return err
 	}
 	s.Ready = true
@@ -180,15 +197,8 @@ func (m *Manager) prepare(ctx context.Context, s *state, cfg *Config, src string
 }
 
 // start brings the services up in order: databases, data, migrations, app, seed.
-func (m *Manager) start(ctx context.Context, s *state, cfg *Config, src, dump string) error {
-	data, err := dumpID(dump)
-	if err != nil {
-		return err
-	}
-	if !s.Empty && data != "" && data != s.Data {
-		m.logf("note: %s keeps its databases; to start from the loaded data instead: branchbox up %s --fresh", s.Branch, s.Branch)
-	}
-	fill := s.Empty && data != ""
+func (m *Manager) start(ctx context.Context, s *state, cfg *Config, src string) error {
+	fill := s.Empty && s.Data != ""
 	if len(cfg.Databases) > 0 && (cfg.Migrate != nil || fill) {
 		m.logf("Starting databases")
 		if err := m.compose(ctx, s, append([]string{"up", "-d", "--wait"}, cfg.Databases...)...); err != nil {
@@ -196,14 +206,8 @@ func (m *Manager) start(ctx context.Context, s *state, cfg *Config, src, dump st
 		}
 	}
 	if fill {
-		found, err := m.fill(ctx, s, cfg, dump)
-		if err != nil {
+		if err := m.fill(ctx, s, cfg); err != nil {
 			return err
-		}
-		if found {
-			s.Data = data
-		} else {
-			m.logf("warning: the loaded data is not used, because %s lists no PostgreSQL under databases", ConfigFile)
 		}
 	}
 	if s.Empty {
