@@ -49,7 +49,8 @@ type state struct {
 	// Empty is set until the databases first start. Only then is a dump
 	// restored, so that it never replaces data that a branch already has.
 	Empty bool `json:"empty"`
-	// Data is the name of the dump that new databases start with, if any.
+	// Data says what new databases start with, if anything: the name of a dump
+	// file, or the branch it was copied from.
 	Data string `json:"data,omitempty"`
 }
 
@@ -253,20 +254,29 @@ func (m *Manager) find(ctx context.Context, branch string) (*state, func(), erro
 	if err != nil {
 		return nil, nil, err
 	}
-	s, err := m.load(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		err = fmt.Errorf("no environment for %q; see: branchbox list", branch)
-	}
-	// The environment's own name works too, but not another branch's name
-	// that happens to shorten to the same one.
-	if err == nil && branch != s.Branch && branch != s.Name {
-		err = fmt.Errorf("no environment for %q; %q belongs to the branch %q", branch, s.Name, s.Branch)
-	}
+	s, err := m.lookup(branch)
 	if err != nil {
 		unlock()
 		return nil, nil, err
 	}
 	return s, unlock, nil
+}
+
+// lookup loads an existing environment without locking it.
+func (m *Manager) lookup(branch string) (*state, error) {
+	s, err := m.load(Slug(branch))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("no environment for %q; see: branchbox list", branch)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The environment's own name works too, but not another branch's name
+	// that happens to shorten to the same one.
+	if branch != s.Branch && branch != s.Name {
+		return nil, fmt.Errorf("no environment for %q; %q belongs to the branch %q", branch, s.Name, s.Branch)
+	}
+	return s, nil
 }
 
 // Down removes the containers and keeps the databases.
