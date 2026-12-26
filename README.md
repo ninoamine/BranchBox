@@ -13,6 +13,9 @@ BRANCH          COMMIT    STATUS    URL
 feature/login   a24dc2c   running   http://feature-login.localhost:8080
 new-schema      547b698   failed    -
 
+$ branchbox logs new-schema         # see why it failed
+$ branchbox exec feature/login postgres psql -U app    # look into its database
+
 $ branchbox down feature/login      # remove the containers, keep the databases
 $ branchbox delete feature/login    # remove everything, databases included
 ```
@@ -93,6 +96,23 @@ branchbox up feature/login --data my.dump
   `POSTGRES_USER`; the original owners and permissions are not restored. Valkey
   starts empty, and the `seed` does not run.
 
+## Look inside a branch
+
+```
+branchbox logs feature/login                      # all services
+branchbox logs feature/login app --tail 50 -f     # one service, and keep following
+branchbox exec feature/login app sh               # a shell in the app
+branchbox exec feature/login postgres psql -U app -c 'select count(*) from users'
+branchbox exec feature/login postgres psql -U app < query.sql
+```
+
+- Services have the names from your Compose file.
+- `logs` also works for a service that stopped, until you run `down`. The output
+  of a `migrate` command is only shown by `up`.
+- `exec` needs a running service. Everything after the service's name is the
+  command, options included. `exec` exits with the command's exit code, so it can
+  be used in scripts.
+
 ## How it works
 
 - **Code:** `up` runs the branch's latest *local commit*, from a clone of its
@@ -108,8 +128,7 @@ branchbox up feature/login --data my.dump
   The databases stay as they are, so you can look at them.
 - **Isolation:** each branch has its own containers, network, volumes and image
   tags. Published `ports` are dropped, so branches never compete for one. To
-  reach a database, use for example
-  `docker exec -it branchbox-feature-login-postgres-1 psql -U app`.
+  reach a database, use `branchbox exec`.
 - **URLs:** one small nginx container listens on `127.0.0.1:8080` and forwards
   `<branch>.localhost` to the right app. It is removed when no branch runs.
   Two repositories cannot both use the same branch name at the same time.
