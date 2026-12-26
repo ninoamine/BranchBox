@@ -18,6 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/ninoamine/branchbox/internal/box"
+	"github.com/ninoamine/branchbox/internal/deploy"
 	"github.com/ninoamine/branchbox/internal/repos"
 	"github.com/ninoamine/branchbox/internal/store"
 )
@@ -38,6 +39,8 @@ type UI struct {
 	// Checks tries what deploying a branch will need.
 	Checks func(context.Context) []box.Check
 	Repos  *repos.Service
+	Jobs   *deploy.Service
+	Server Server
 
 	pages map[string]*template.Template
 }
@@ -47,8 +50,8 @@ type userKey struct{}
 // Handler returns the routes. The gateway only passes on requests for localhost.
 func (u *UI) Handler() http.Handler {
 	u.pages = map[string]*template.Template{}
-	funcs := template.FuncMap{"ago": ago}
-	for _, p := range []string{"login", "setup", "home", "connect", "repo", "missing"} {
+	funcs := template.FuncMap{"ago": ago, "took": took}
+	for _, p := range []string{"login", "setup", "home", "connect", "repo", "branch", "logs", "missing"} {
 		u.pages[p] = template.Must(template.New("").Funcs(funcs).ParseFS(assets, "templates/base.html", "templates/"+p+".html"))
 	}
 	mux := http.NewServeMux()
@@ -66,12 +69,16 @@ func (u *UI) Handler() http.Handler {
 	mux.HandleFunc("POST /repos/{name}/settings", u.signedIn(u.repoAction(u.saveSettings)))
 	mux.HandleFunc("POST /repos/{name}/token", u.signedIn(u.repoAction(u.saveToken)))
 	mux.HandleFunc("POST /repos/{name}/remove", u.signedIn(u.removeRepo))
+	mux.HandleFunc("GET /repos/{name}/branch", u.signedIn(u.branchPage))
+	mux.HandleFunc("POST /repos/{name}/branch", u.signedIn(u.branchAction))
+	mux.HandleFunc("GET /repos/{name}/logs", u.signedIn(u.logsPage))
+	mux.HandleFunc("GET /jobs/{id}/output", u.signedIn(u.jobOutput))
 	// Branches run on <name>.localhost, which browsers may treat as the same
 	// site. This refuses their form posts too, unlike a SameSite cookie.
 	guarded := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<18)
@@ -89,6 +96,8 @@ type view struct {
 	Input  repos.Input // typed into the connect form before
 	NoKey  bool        // secrets cannot be stored
 	Reload bool        // something is still going on
+	Branch *branchView
+	Logs   *logsView
 }
 
 func (u *UI) render(w http.ResponseWriter, r *http.Request, status int, page string, v view) {

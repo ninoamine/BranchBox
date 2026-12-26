@@ -179,6 +179,12 @@ func TestService(t *testing.T) {
 	if got, err := s.Settings(ctx, name); err != nil || !reflect.DeepEqual(got, []Setting{{"A", "3"}, {"B", "2"}}) {
 		t.Errorf("got %v, %v", got, err)
 	}
+	if got, err := s.EnvFile(ctx, name); err != nil || got != "A=3\nB=2\n" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if err := s.Update(ctx, name); err != nil {
+		t.Error(err)
+	}
 	refused(s.ChangeToken(ctx, name, "wrong"), "still valid")
 	refused(s.ChangeToken(ctx, name, ""), "needs an access token")
 
@@ -191,8 +197,7 @@ func TestService(t *testing.T) {
 	if err := other.ChangeSettings(ctx, name, "C=1", nil); !errors.Is(err, secret.ErrWrongKey) {
 		t.Errorf("got %v", err)
 	}
-	other.Fetch(name)
-	other.Wait()
+	refused(other.Update(ctx, name), "BRANCHBOX_SECRET_KEY")
 	if r, _ := other.Get(ctx, name); !strings.Contains(r.Problem, "BRANCHBOX_SECRET_KEY") || r.Fetched.IsZero() {
 		t.Errorf("got %+v", r)
 	}

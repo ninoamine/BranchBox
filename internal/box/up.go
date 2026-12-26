@@ -59,8 +59,8 @@ func (m *Manager) up(ctx context.Context, r *repo, branch string, o UpOptions) e
 	case err != nil:
 		return err
 	case s.GitDir != r.gitDir || s.Branch != branch:
-		return fmt.Errorf("the name %q is taken by the branch %q of %s; remove that one first with: branchbox delete %s",
-			name, s.Branch, filepath.Dir(s.GitDir), s.Name)
+		return fmt.Errorf("the name %q is taken by the branch %q of %s; %s",
+			name, s.Branch, filepath.Dir(s.GitDir), m.advice("remove that one first with: branchbox delete "+s.Name, "delete that one first"))
 	}
 	if (o.Data != "" || o.From != "") && !o.Fresh && !s.Empty {
 		option := "--data " + o.Data
@@ -91,7 +91,6 @@ func (m *Manager) up(ctx context.Context, r *repo, branch string, o UpOptions) e
 		if err := m.wipe(ctx, s); err != nil {
 			return err
 		}
-		s.Ready, s.Empty = false, true
 	}
 	if dump != "" {
 		if err := os.Rename(dump, m.dumpPath(s)); err != nil {
@@ -115,7 +114,7 @@ func (m *Manager) up(ctx context.Context, r *repo, branch string, o UpOptions) e
 	if err := r.copyEnvFile(ctx, src); err != nil {
 		return err
 	}
-	cfg, err := LoadConfig(src, r.root)
+	cfg, err := r.config(ctx, src)
 	if err != nil {
 		return err
 	}
@@ -146,6 +145,13 @@ func (r *repo) copyEnvFile(ctx context.Context, src string) error {
 	if _, err := output(ctx, src, "git", "ls-files", "--error-unmatch", ".env"); err == nil {
 		return nil // the branch has its own
 	}
+	file := filepath.Join(src, ".env")
+	if r.bare {
+		if r.env == "" {
+			return os.RemoveAll(file) // there were settings before
+		}
+		return os.WriteFile(file, []byte(r.env), 0o600)
+	}
 	raw, err := os.ReadFile(filepath.Join(r.root, ".env"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -153,7 +159,7 @@ func (r *repo) copyEnvFile(ctx context.Context, src string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(src, ".env"), raw, 0o600)
+	return os.WriteFile(file, raw, 0o600)
 }
 
 // compose runs docker compose on the environment's isolated project.
@@ -178,14 +184,35 @@ func (m *Manager) writeCompose(s *state, f *composeFile) error {
 	return os.WriteFile(m.composePath(s), raw, 0o600)
 }
 
+// composeConfig resolves the branch's Compose files. Variables come from .env,
+// and on the command line from the user's shell too. The server's own ones are
+// none of the branch's business, and would win over .env. There is no user whose
+// home folder could be meant, so each branch gets an empty one of its own.
+func (m *Manager) composeConfig(ctx context.Context, s *state, src string, args []string) (string, error) {
+	c := command(ctx, src, "docker", args...)
+	if m.gateway != nil {
+		c.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + m.homeDir(s)}
+		if err := os.MkdirAll(m.homeDir(s), 0o755); err != nil {
+			return "", err
+		}
+	}
+	return capture(c)
+}
+
+func (m *Manager) homeDir(s *state) string { return filepath.Join(m.dir(s.Name), "home") }
+
 // prepare writes the isolated Compose project and builds its images.
 func (m *Manager) prepare(ctx context.Context, s *state, cfg *Config, src string) error {
 	args := []string{"compose", "-p", s.project()}
 	for _, f := range cfg.Compose {
 		args = append(args, "-f", f)
 	}
-	raw, err := output(ctx, src, "docker", append(args, "config", "--format", "json")...)
+	raw, err := m.composeConfig(ctx, s, src, append(args, "config", "--format", "json"))
 	if err != nil {
+		if strings.Contains(err.Error(), "required variable") {
+			return fmt.Errorf("the Compose file of %s needs a setting: %w\n%s", s.Branch, err,
+				m.advice("Add it to the .env file next to the Compose file.", "Add it to the settings of the repository, as in your .env file, and deploy again."))
+		}
 		return fmt.Errorf("read the Compose file of %s: %w", s.Branch, err)
 	}
 	f, err := parseCompose(s.project(), []byte(raw))
@@ -196,7 +223,7 @@ func (m *Manager) prepare(ctx context.Context, s *state, cfg *Config, src string
 		return err
 	}
 	if m.data != nil {
-		if err := m.useHostPaths(f, src); err != nil {
+		if err := m.useHostPaths(f, src, m.homeDir(s)); err != nil {
 			return err
 		}
 	}
@@ -267,7 +294,7 @@ func (m *Manager) start(ctx context.Context, s *state, cfg *Config, src string) 
 	if cfg.Seed != nil && !s.Ready && s.Data == "" {
 		m.logf("Seeding")
 		if err := m.seed(ctx, s, cfg.Seed, src); err != nil {
-			return fmt.Errorf("the seed failed; after fixing it, start again with --fresh: %w", err)
+			return fmt.Errorf("the seed failed; after fixing it, %s: %w", m.advice("start again with --fresh", "start over with new data"), err)
 		}
 	}
 	return nil
@@ -362,5 +389,6 @@ func (m *Manager) explain(ctx context.Context, s *state, cause error) error {
 		_ = l.Run()
 		m.logf("---")
 	}
-	return fmt.Errorf("%s did not start: %w\nFix the branch, commit, and run: branchbox up %s", s.Branch, cause, s.Branch)
+	return fmt.Errorf("%s did not start: %w\n%s", s.Branch, cause,
+		m.advice("Fix the branch, commit, and run: branchbox up "+s.Branch, "Fix the branch, push, and deploy it again."))
 }

@@ -12,12 +12,28 @@ import (
 	"testing"
 
 	"github.com/ninoamine/branchbox/internal/box"
+	"github.com/ninoamine/branchbox/internal/deploy"
 	"github.com/ninoamine/branchbox/internal/repos"
 	"github.com/ninoamine/branchbox/internal/secret"
 	"github.com/ninoamine/branchbox/internal/store"
 )
 
-func TestAccount(t *testing.T) {
+type fakeServer struct{ envs []box.Environment }
+
+func (f *fakeServer) Deploy(_ context.Context, d box.Deployment, w io.Writer) error {
+	_, _ = io.WriteString(w, "<building> with "+d.Env)
+	return nil
+}
+func (f *fakeServer) Stop(context.Context, string, io.Writer) error   { return nil }
+func (f *fakeServer) Delete(context.Context, string, io.Writer) error { return nil }
+func (f *fakeServer) Environments(context.Context, string) ([]box.Environment, error) {
+	return f.envs, nil
+}
+func (f *fakeServer) Tail(_ context.Context, name, service string, _ int) (string, error) {
+	return "\x1b[1m<hello> from " + name + service, nil
+}
+
+func TestPages(t *testing.T) {
 	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "db"))
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +47,12 @@ func TestAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ui := &UI{Store: db, Repos: connected, Checks: func(context.Context) []box.Check {
+	engine := &fakeServer{}
+	jobs, err := deploy.New(t.Context(), db, connected, engine, filepath.Join(t.TempDir(), "jobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui := &UI{Store: db, Repos: connected, Jobs: jobs, Server: engine, Checks: func(context.Context) []box.Check {
 		return []box.Check{{Name: "Control Docker", Detail: "<b>", OK: true}}
 	}}
 	srv := httptest.NewServer(ui.Handler())
@@ -91,6 +112,25 @@ func TestAccount(t *testing.T) {
 	}
 	want("typo in settings", 422, "/repos/shop/settings", "line 1")(read(b.PostForm(srv.URL+"/repos/shop/settings", url.Values{"settings": {"oops"}})))
 	want("change settings", 200, "/repos/shop", "No settings")(read(b.PostForm(srv.URL+"/repos/shop/settings", url.Values{"remove": {"API_KEY"}})))
+
+	engine.envs = []box.Environment{
+		{Name: "shop-feature-x", Branch: "feature/x", Status: "running", URL: "http://shop-feature-x.localhost:8090", Services: []string{"web"}},
+		{Name: "shop-main", Branch: "main", Status: "running"}}
+	branch := srv.URL + "/repos/shop/branch?b=feature%2Fx"
+	want("deployed", 200, "/repos/shop", "http://shop-feature-x.localhost:8090")(read(b.Get(srv.URL + "/repos/shop")))
+	want("branch", 200, "/repos/shop/branch", "no longer in the repository")(read(b.Get(branch)))
+	want("gone branch", 409, "/repos/shop/branch", "no longer in the repository")(read(b.PostForm(branch, url.Values{"action": {"deploy"}})))
+	want("bad action", 400, "/repos/shop/branch", "unknown")(read(b.PostForm(branch, url.Values{"action": {"explode"}})))
+	want("stop", 200, "/repos/shop/branch", "Stop")(read(b.PostForm(branch, url.Values{"action": {"stop"}})))
+	jobs.Wait()
+	want("stopped", 200, "/repos/shop/branch", "Done")(read(b.Get(branch)))
+	want("unknown branch", 200, "/repos/shop", "Settings")(read(b.Get(srv.URL + "/repos/shop/branch?b=none")))
+	want("logs", 200, "/repos/shop/logs", "\">&lt;hello&gt; from shop-feature-xweb")(read(b.Get(srv.URL + "/repos/shop/logs?service=web&b=feature%2Fx")))
+	want("logs of another service", 200, "/repos/shop/logs", "no container for that")(read(b.Get(srv.URL + "/repos/shop/logs?service=-f&b=feature%2Fx")))
+	want("output", 200, "/jobs/1/output", "")(read(b.Get(srv.URL + "/jobs/1/output?from=0")))
+	want("no output", 404, "/jobs/9/output", "")(read(b.Get(srv.URL + "/jobs/9/output?from=0")))
+	want("remove in use", 409, "/repos/shop/remove", "Delete the deployed branches")(read(b.PostForm(srv.URL+"/repos/shop/remove", nil)))
+	engine.envs = nil
 	want("unknown", 404, "/repos/none", "No such repository")(read(b.Get(srv.URL + "/repos/none")))
 	want("not for others", 200, "/login", "Sign in")(read(client().PostForm(srv.URL+"/repos/shop/remove", nil)))
 	want("remove", 200, "/", "Connect a Git repository")(read(b.PostForm(srv.URL+"/repos/shop/remove", nil)))

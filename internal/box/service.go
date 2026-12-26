@@ -98,7 +98,7 @@ func (m *Manager) services(ctx context.Context, branch, service string) (*state,
 		return nil, nil, err
 	}
 	if len(all) == 0 {
-		return nil, nil, fmt.Errorf("%s has no containers; start it with: branchbox up %s", s.Branch, s.Branch)
+		return nil, nil, fmt.Errorf("%s has no containers; %s", s.Branch, m.advice("start it with: branchbox up "+s.Branch, "deploy it first"))
 	}
 	var cs []container
 	var names []string

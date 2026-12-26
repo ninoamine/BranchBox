@@ -9,3 +9,5 @@
 </main></body></html>{{end}}
 {{define "state"}}{{if .Fetching}}<span class="pill busy">Updating</span>{{else if .Problem}}<span class="pill bad">Failed</span>{{else}}{{ago .Fetched}}{{end}}{{end}}
 {{define "nokey"}}<p class="note">BranchBox cannot store access tokens or settings yet, because it has no key to encrypt them with. In the folder where you start it, run <code>echo "BRANCHBOX_SECRET_KEY=$(openssl rand -hex 32)" &gt;&gt; .env</code>, then <code>docker compose up -d</code>.</p>{{end}}
+{{define "status"}}{{if .Busy}}<span class="pill busy">Working</span>{{else if eq .Status "running"}}<span class="pill ok">Running</span>{{else if eq .Status "failed"}}<span class="pill bad">Failed</span>{{else}}<span class="pill">Stopped</span>{{end}}{{end}}
+{{define "outcome"}}{{if eq .Status "running"}}<span class="pill busy">Running</span>{{else if eq .Status "succeeded"}}<span class="pill ok">Done</span>{{else if eq .Status "cancelled"}}<span class="pill">Cancelled</span>{{else}}<span class="pill bad">Failed</span>{{end}}{{end}}

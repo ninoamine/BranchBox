@@ -4,10 +4,16 @@
 {{with $.Err}}<p class="error" role="alert">{{.}}</p>{{end}}
 {{with .Problem}}<p class="error" role="alert">The last update failed. {{.}}</p>{{end}}
 {{if $.NoKey}}{{template "nokey"}}{{end}}
+{{if .Deployed}}<h2>Deployed</h2>
+<section class="card"><table>
+<thead><tr><th scope="col">Branch</th><th scope="col">Status</th><th scope="col">Address</th></tr></thead>
+{{range .Deployed}}<tr><th scope="row"><a href="/repos/{{$.Repo.Name}}/branch?b={{.Branch}}">{{.Branch}}</a>{{if .Old}}<div class="hint">Has newer commits</div>{{else if .Gone}}<div class="hint">No longer in the repository</div>{{end}}</th>
+<td>{{template "status" .}}</td><td>{{if and .URL (eq .Status "running")}}<a href="{{.URL}}" target="_blank" rel="noreferrer">{{.URL}}</a>{{end}}</td></tr>
+{{end}}</table></section>{{end}}
 <h2>Branches</h2>
 <section class="card">{{if .Branches}}<table>
 <thead><tr><th scope="col">Branch</th><th scope="col">Latest commit</th><th scope="col">When</th></tr></thead>
-{{range .Branches}}<tr><th scope="row">{{.Name}}{{if .Default}} <span class="pill">default</span>{{end}}</th>
+{{range .Branches}}<tr><th scope="row"><a href="/repos/{{$.Repo.Name}}/branch?b={{.Name}}">{{.Name}}</a>{{if .Default}} <span class="pill">default</span>{{end}}</th>
 <td>{{.Subject}}<div class="hint"><code>{{printf "%.7s" .Commit}}</code> by {{.Author}}</div></td><td class="nowrap">{{ago .Time}}</td></tr>
 {{end}}</table>{{with .More}}<p class="hint">{{.}} older branches are not shown.</p>{{end}}
 {{else if .Fetching}}<p class="empty" role="status">Downloading the repository…</p>
@@ -16,6 +22,7 @@
 {{if not .Fetched.IsZero}}<p class="hint">Updated {{ago .Fetched}}</p>{{end}}
 <h2>Settings</h2>
 <section class="card">{{if .Locked}}<p class="error">{{.Locked}}. Start BranchBox with the key you used before. If it is lost, remove this repository and connect it again.</p>{{else}}
+<p class="hint">Branches get them as their .env file. A branch that is deployed gets changes the next time you deploy it.</p>
 <form method="post" action="/repos/{{.Name}}/settings">
 {{if .Settings}}<fieldset><legend>Saved settings. Their values are not shown.</legend>
 {{range .Settings}}<label class="check"><code>{{.}}</code><span><input type="checkbox" name="remove" value="{{.}}" aria-label="Remove {{.}}"> Remove</span></label>{{end}}</fieldset>

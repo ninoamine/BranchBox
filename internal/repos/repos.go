@@ -27,11 +27,11 @@ const (
 )
 
 // Invalid is an error whose text tells the user what to change.
-type Invalid struct{ msg string }
+type Invalid struct{ Msg string }
 
-func (e Invalid) Error() string { return e.msg }
+func (e Invalid) Error() string { return e.Msg }
 
-func invalid(f string, a ...any) error { return Invalid{fmt.Sprintf(f, a...)} }
+func invalid(f string, a ...any) error { return Invalid{Msg: fmt.Sprintf(f, a...)} }
 
 // Repo is a connected repository, without its secrets.
 type Repo struct {
@@ -50,14 +50,14 @@ type Service struct {
 	dir   string
 
 	mu   sync.Mutex
-	busy map[string]bool // being fetched
+	busy map[string]chan struct{} // being fetched; closed at the end
 	wg   sync.WaitGroup
 }
 
 // New keeps the copies in dir. A nil key works for public repositories without
 // settings. Fetches stop when ctx ends.
 func New(ctx context.Context, s *store.Store, key *secret.Box, dir string) (*Service, error) {
-	return &Service{ctx: ctx, store: s, key: key, dir: dir, busy: map[string]bool{}}, os.MkdirAll(dir, 0o700)
+	return &Service{ctx: ctx, store: s, key: key, dir: dir, busy: map[string]chan struct{}{}}, os.MkdirAll(dir, 0o700)
 }
 
 // Wait returns once no fetch is running.
@@ -66,12 +66,13 @@ func (s *Service) Wait() { s.wg.Wait() }
 // CanKeepSecrets reports whether there is a key to encrypt them with.
 func (s *Service) CanKeepSecrets() bool { return s.key != nil }
 
-func (s *Service) path(name string) string { return filepath.Join(s.dir, name+".git") }
+// Path is where the copy of a repository is kept, a bare one.
+func (s *Service) Path(name string) string { return filepath.Join(s.dir, name+".git") }
 
 func (s *Service) view(r *store.Repo) *Repo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return &Repo{Name: r.Name, URL: r.URL, HasToken: r.Token != nil, Fetched: r.Fetched, Problem: r.Problem, Fetching: s.busy[r.Name]}
+	return &Repo{Name: r.Name, URL: r.URL, HasToken: r.Token != nil, Fetched: r.Fetched, Problem: r.Problem, Fetching: s.busy[r.Name] != nil}
 }
 
 // List returns every repository by name.
@@ -116,7 +117,7 @@ func (s *Service) Connect(ctx context.Context, in Input) (string, error) {
 	}
 	settings, err := ParseSettings(in.Settings)
 	if err != nil {
-		return "", Invalid{err.Error()}
+		return "", Invalid{Msg: err.Error()}
 	}
 	r := &store.Repo{Name: name, URL: u.String()}
 	token := strings.TrimSpace(in.Token)
@@ -133,7 +134,7 @@ func (s *Service) Connect(ctx context.Context, in Input) (string, error) {
 		return "", err
 	}
 	s.mu.Lock()
-	leaving := s.busy[name]
+	leaving := s.busy[name] != nil
 	s.mu.Unlock()
 	if leaving {
 		return "", invalid("The previous repository named %s is still being removed. Try again in a moment.", name)
@@ -155,7 +156,7 @@ func (s *Service) check(ctx context.Context, address, token string) error {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	if _, err := git(ctx, s.dir, address, token, "ls-remote", "--quiet", "--", address, "HEAD"); err != nil {
-		return Invalid{explain(err, token != "")}
+		return Invalid{Msg: explain(err, token != "")}
 	}
 	return nil
 }
@@ -187,7 +188,7 @@ func (s *Service) sealSettings(name string, list []Setting) ([]byte, error) {
 func (s *Service) seal(plain []byte, owner string) ([]byte, error) {
 	out, err := s.key.Seal(plain, owner)
 	if errors.Is(err, secret.ErrNoKey) {
-		return nil, Invalid{err.Error() + "."}
+		return nil, Invalid{Msg: err.Error() + "."}
 	}
 	return out, err
 }
@@ -206,12 +207,22 @@ func (s *Service) Settings(ctx context.Context, name string) ([]Setting, error) 
 	return out, json.Unmarshal(raw, &out)
 }
 
+// EnvFile returns the settings as the text of an .env file.
+func (s *Service) EnvFile(ctx context.Context, name string) (string, error) {
+	list, err := s.Settings(ctx, name)
+	var b strings.Builder
+	for _, x := range list {
+		b.WriteString(x.Name + "=" + x.Value + "\n")
+	}
+	return b.String(), err
+}
+
 // ChangeSettings removes the named settings, then adds or replaces those in
 // text, which is written like an .env file.
 func (s *Service) ChangeSettings(ctx context.Context, name, text string, remove []string) error {
 	changes, err := ParseSettings(text)
 	if err != nil {
-		return Invalid{err.Error()}
+		return Invalid{Msg: err.Error()}
 	}
 	list, err := s.Settings(ctx, name)
 	if err != nil {
@@ -257,10 +268,10 @@ func (s *Service) Remove(ctx context.Context, name string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.busy[name] {
+	if s.busy[name] != nil {
 		return nil // the fetch deletes the copy when it ends
 	}
-	return os.RemoveAll(s.path(name))
+	return os.RemoveAll(s.Path(name))
 }
 
 // FetchAll starts a fetch of every repository.
@@ -273,25 +284,49 @@ func (s *Service) FetchAll(ctx context.Context) error {
 }
 
 // Fetch updates the copy in the background, unless that is happening already.
-func (s *Service) Fetch(name string) {
+func (s *Service) Fetch(name string) { s.start(name) }
+
+// Update fetches and waits for the outcome, which is the problem if it failed.
+func (s *Service) Update(ctx context.Context, name string) error {
+	select {
+	case <-s.start(name):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	r, err := s.store.Repo(ctx, name)
+	if err == nil && r.Problem != "" {
+		err = Invalid{Msg: r.Problem}
+	}
+	return err
+}
+
+// start returns a channel that is closed when the fetch ends.
+func (s *Service) start(name string) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.busy[name] || s.ctx.Err() != nil {
-		return
+	if s.busy[name] != nil {
+		return s.busy[name]
 	}
-	s.busy[name] = true
+	done := make(chan struct{})
+	if s.ctx.Err() != nil {
+		close(done)
+		return done
+	}
+	s.busy[name] = done
 	s.wg.Go(func() {
 		err := s.fetch(name)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if errors.Is(err, store.ErrNotFound) { // removed in the meantime
-			err = os.RemoveAll(s.path(name))
+			err = os.RemoveAll(s.Path(name))
 		}
 		if err != nil && s.ctx.Err() == nil {
 			log.Printf("fetch %s: %v", name, err)
 		}
 		delete(s.busy, name)
+		close(done)
 	})
+	return done
 }
 
 func (s *Service) fetch(name string) error {
@@ -308,7 +343,7 @@ func (s *Service) fetch(name string) error {
 	if problem == "" {
 		ctx, cancel := context.WithTimeout(s.ctx, fetchTimeout)
 		defer cancel()
-		if err := fetch(ctx, s.path(name), r.URL, string(token)); err != nil {
+		if err := fetch(ctx, s.Path(name), r.URL, string(token)); err != nil {
 			if s.ctx.Err() != nil {
 				return s.ctx.Err() // BranchBox is stopping
 			}
@@ -323,5 +358,5 @@ func (s *Service) Branches(ctx context.Context, r *Repo) ([]Branch, error) {
 	if r.Fetched.IsZero() {
 		return nil, nil
 	}
-	return branches(ctx, s.path(r.Name))
+	return branches(ctx, s.Path(r.Name))
 }

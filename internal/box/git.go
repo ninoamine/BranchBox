@@ -12,6 +12,10 @@ type repo struct {
 	name   string // prefix of its environments' names, if several repositories are in use
 	root   string // top of the checkout the command runs in
 	gitDir string // shared .git directory: identifies the repository
+	// A repository that the server keeps is bare: nothing is checked out in it,
+	// and env takes the place of an .env file.
+	bare bool
+	env  string
 }
 
 // openRepo opens the repository that dir, or the current folder, is part of.
@@ -25,11 +29,29 @@ func openRepo(ctx context.Context, dir string) (*repo, error) {
 }
 
 // envName names the environment of a branch.
-func (r *repo) envName(branch string) string {
-	if r.name == "" {
+func (r *repo) envName(branch string) string { return EnvName(r.name, branch) }
+
+// EnvName names the environment of a branch. The repository is empty on the
+// command line.
+func EnvName(repository, branch string) string {
+	if repository == "" {
 		return Slug(branch)
 	}
-	return Slug(r.name + "/" + branch)
+	return Slug(repository + "/" + branch)
+}
+
+// config reads the branch's configuration from its checkout, or else the one of
+// the repository: what is checked out there, or its default branch.
+func (r *repo) config(ctx context.Context, src string) (*Config, error) {
+	if !r.bare {
+		return LoadConfig(src, r.root)
+	}
+	if _, err := os.Stat(filepath.Join(src, ConfigFile)); errors.Is(err, os.ErrNotExist) {
+		if raw, err := output(ctx, r.root, "git", "show", "HEAD:"+ConfigFile); err == nil {
+			return parseConfig([]byte(raw))
+		}
+	}
+	return LoadConfig(src)
 }
 
 // commit returns the latest local commit of a branch.

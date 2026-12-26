@@ -90,6 +90,14 @@ func NewManager(out, log io.Writer) (*Manager, error) {
 	return m, nil
 }
 
+// advice picks what to do next: a command, or something on the page.
+func (m *Manager) advice(command, page string) string {
+	if m.gateway != nil {
+		return page
+	}
+	return command
+}
+
 func (m *Manager) logf(f string, a ...any)     { fmt.Fprintf(m.log, f+"\n", a...) }
 func (m *Manager) dir(name string) string      { return filepath.Join(m.home, "envs", name) }
 func (m *Manager) url(name string) string      { return fmt.Sprintf("http://%s.localhost:%d", name, m.port) }
@@ -381,10 +389,20 @@ func (m *Manager) wipe(ctx context.Context, s *state) error {
 	if err != nil {
 		return err
 	}
+	// Once data is deleted there is no way back, so cancelling comes too late,
+	// and what is recorded must be true even if BranchBox is killed here.
+	ctx = context.WithoutCancel(ctx)
+	s.Ready, s.Empty = false, true
+	if err := m.save(s); err != nil {
+		return err
+	}
 	if len(vols) > 0 {
 		if _, err := docker(ctx, append([]string{"volume", "rm"}, vols...)...); err != nil {
 			return err
 		}
+	}
+	if err := os.RemoveAll(m.homeDir(s)); err != nil { // only a server has one, and it is root
+		return err
 	}
 	src := filepath.Join(m.dir(s.Name), "src")
 	if err := os.RemoveAll(src); err != nil {

@@ -5,6 +5,7 @@ services:
     build: .
     init: true
     restart: unless-stopped
+    stop_grace_period: 30s # to end a deployment in an orderly way
     # Only this machine can open it. Whoever controls BranchBox controls Docker,
     # and with it the machine, so do not publish it on a network.
     ports: ["127.0.0.1:${BRANCHBOX_PORT:-8090}:8080"]

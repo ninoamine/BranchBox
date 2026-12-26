@@ -146,8 +146,9 @@ branches.
 
 ## Web version
 
-What works so far: BranchBox runs in a container, and you can connect repositories
-and see their branches. Deploying a branch from the page comes next.
+BranchBox runs in a container: you connect repositories and deploy their branches
+from the page, into the same Docker. What comes next is that it watches for pushes;
+for now, you click to deploy new commits.
 
 In a clone of this repository, create a key once, then start BranchBox:
 
@@ -157,18 +158,24 @@ docker compose up -d --build
 ```
 
 Open http://localhost:8090, create your account and connect a repository by its
-HTTPS address. The system check on the first page tries what deploying a branch
-will need.
+HTTPS address. Then choose a branch and click Deploy. The repository needs the same
+`branchbox.yml` as for the command line. If a branch has none, the one of the default
+branch is used.
 
 - **Private repositories** need an access token that can read them. On GitHub,
   create a [fine-grained token](https://github.com/settings/personal-access-tokens/new)
   for only that repository, with the permission *Contents: Read-only*.
-- **Settings** are what you have in the `.env` file on your machine. The branches
-  will get them when they are deployed.
+- **Settings** are what you have in the `.env` file on your machine. A branch gets
+  them each time you deploy it.
+- **Databases** keep their data when you deploy again or stop a branch. A new branch
+  starts empty, or with a copy of the PostgreSQL data of a branch that is running.
+  *Start over with new data* does this again later.
+- **Files outside the repository:** a Compose file that mounts something from your
+  home folder, such as `~/.kube`, gets an empty folder instead.
 - **Secrets:** the token and the settings are encrypted with `BRANCHBOX_SECRET_KEY`,
   and the page never shows them again. Keep the key: with another one, you have to
-  enter them again.
-
+  enter them again. The settings of a deployed branch are also in the clear in
+  BranchBox's volume and in the branch's containers, because the app reads them there.
 - **Address:** one port serves everything, the UI on `localhost` and each branch on
   `<repository>-<branch>.localhost`. Choose another port with `BRANCHBOX_PORT`.
 - **Access:** BranchBox controls Docker through `/var/run/docker.sock`, and whoever

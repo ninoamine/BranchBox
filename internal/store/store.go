@@ -38,6 +38,17 @@ var migrations = []string{
 		fetched  INTEGER NOT NULL DEFAULT 0,
 		problem  TEXT NOT NULL DEFAULT ''
 	);`,
+	`CREATE TABLE jobs (
+		id       INTEGER PRIMARY KEY AUTOINCREMENT, -- names a log file, so it is never reused
+		repo     TEXT NOT NULL,
+		env      TEXT NOT NULL,
+		action   TEXT NOT NULL,
+		status   TEXT NOT NULL,
+		problem  TEXT NOT NULL DEFAULT '',
+		started  INTEGER NOT NULL,
+		finished INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX jobs_env ON jobs (env, id);`,
 }
 
 // Store is safe for concurrent use.

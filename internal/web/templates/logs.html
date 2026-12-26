@@ -1,0 +1,8 @@
+{{define "content"}}{{with .Logs}}<p class="crumb"><a href="/">Repositories</a> / <a href="/repos/{{.Repo}}">{{.Repo}}</a> / <a href="/repos/{{.Repo}}/branch?b={{.Name}}">{{.Name}}</a></p>
+<h1>App logs</h1>
+{{with $.Err}}<p class="error pre" role="alert">{{.}}</p>{{end}}
+{{if .Services}}<form class="bar" method="get"><input type="hidden" name="b" value="{{.Name}}">
+<label for="service">Service</label><select id="service" name="service"><option value="">All</option>{{range .Services}}<option{{if eq . $.Logs.Service}} selected{{end}}>{{.}}</option>{{end}}</select>
+<button class="light">Show latest</button></form>
+<pre class="log" tabindex="0" aria-label="App logs">{{.Text}}</pre><p class="hint">The last 300 lines of each service</p>
+{{else}}<p class="card empty">This branch has no containers. Deploy it to see its logs.</p>{{end}}{{end}}{{end}}
