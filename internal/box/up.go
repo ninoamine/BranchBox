@@ -209,6 +209,10 @@ func (m *Manager) prepare(ctx context.Context, s *state, cfg *Config, src string
 	}
 	raw, err := m.composeConfig(ctx, s, src, append(args, "config", "--format", "json"))
 	if err != nil {
+		if strings.Contains(err.Error(), "required variable") {
+			return fmt.Errorf("the Compose file of %s needs a setting: %w\n%s", s.Branch, err,
+				m.advice("Add it to the .env file next to the Compose file.", "Add it to the settings of the repository, as in your .env file, and deploy again."))
+		}
 		return fmt.Errorf("read the Compose file of %s: %w", s.Branch, err)
 	}
 	f, err := parseCompose(s.project(), []byte(raw))

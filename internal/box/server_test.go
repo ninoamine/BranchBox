@@ -218,7 +218,7 @@ configs: {extra: {file: ./extra.txt}}
 		}
 	}()
 	d := Deployment{Repo: "e2e", GitDir: bare, Branch: "main"}
-	if err := s.Deploy(ctx, d, &log); err == nil || !strings.Contains(err.Error(), "GREETING") {
+	if err := s.Deploy(ctx, d, &log); err == nil || !strings.Contains(err.Error(), "GREETING") || !strings.Contains(err.Error(), "settings of the repository") {
 		t.Fatalf("a missing setting: %v", err)
 	}
 	d.Env = "GREETING='hi there'\n"
