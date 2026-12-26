@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/ninoamine/branchbox/internal/box"
+	"github.com/ninoamine/branchbox/internal/repos"
+	"github.com/ninoamine/branchbox/internal/secret"
 	"github.com/ninoamine/branchbox/internal/store"
 	"github.com/ninoamine/branchbox/internal/web"
 )
@@ -17,6 +19,13 @@ import (
 // serve runs the web version until ctx ends. The port is fixed: which one the
 // Docker host publishes is set in the Compose file.
 func serve(ctx context.Context) error {
+	key, err := secret.New(os.Getenv("BRANCHBOX_SECRET_KEY"))
+	if err != nil {
+		return err
+	}
+	// Programs started from here must not see it: a branch's Compose file could
+	// ask Docker Compose to fill it in.
+	os.Unsetenv("BRANCHBOX_SECRET_KEY")
 	ui := &web.UI{}
 	s, err := box.NewServer(ctx, os.Stderr, ui.Handler())
 	if err != nil {
@@ -27,7 +36,17 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	defer records.Close()
-	ui.Store, ui.Checks = records, s.Checks
+	background, stop := context.WithCancel(ctx)
+	connected, err := repos.New(background, records, key, filepath.Join(s.Home(), "repos"))
+	if err != nil {
+		stop()
+		return err
+	}
+	defer func() { stop(); connected.Wait() }() // before the records close
+	if err := connected.FetchAll(ctx); err != nil {
+		return err
+	}
+	ui.Store, ui.Checks, ui.Repos = records, s.Checks, connected
 	if err := s.Connect(ctx); err != nil {
 		// The UI is still useful, for example to delete the branch in question.
 		log.Printf("could not reconnect to the running branches: %v", err)

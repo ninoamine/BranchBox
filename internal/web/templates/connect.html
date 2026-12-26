@@ -1,0 +1,17 @@
+{{define "content"}}<h1>Connect a repository</h1>
+{{with .Err}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{if .NoKey}}{{template "nokey"}}{{end}}
+<form method="post" action="/connect" class="card">
+<label for="url">HTTPS address</label>
+<input id="url" name="url" type="url" value="{{.Input.URL}}" placeholder="https://github.com/owner/name" required autofocus>
+<label for="token">Access token</label>
+<input id="token" name="token" type="password" autocomplete="off" aria-describedby="th"{{if .NoKey}} disabled{{end}}>
+<p class="hint" id="th">Only for a private repository. On GitHub, create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">fine-grained token</a> for this repository, with the permission “Contents: Read-only”.</p>
+<label for="settings">Settings</label>
+<textarea id="settings" name="settings" rows="6" spellcheck="false" autocomplete="off" placeholder="NAME=value" aria-describedby="sh"{{if .NoKey}} disabled{{end}}>{{.Input.Settings}}</textarea>
+<p class="hint" id="sh">What you have in the .env file on your machine. Stored encrypted; you can add more later.</p>
+<label for="name">Name in BranchBox</label>
+<input id="name" name="name" value="{{.Input.Name}}" maxlength="30" aria-describedby="nh">
+<p class="hint" id="nh">Becomes part of each branch's address. Leave empty to use the repository's name.</p>
+<p class="note">Connect only repositories where you trust everyone who can push. Deploying a branch runs its code with access to your Docker.</p>
+<button>Connect</button> <a class="btn quiet" href="/">Cancel</a></form>{{end}}

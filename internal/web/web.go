@@ -18,6 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/ninoamine/branchbox/internal/box"
+	"github.com/ninoamine/branchbox/internal/repos"
 	"github.com/ninoamine/branchbox/internal/store"
 )
 
@@ -36,6 +37,7 @@ type UI struct {
 	Store *store.Store
 	// Checks tries what deploying a branch will need.
 	Checks func(context.Context) []box.Check
+	Repos  *repos.Service
 
 	pages map[string]*template.Template
 }
@@ -45,8 +47,9 @@ type userKey struct{}
 // Handler returns the routes. The gateway only passes on requests for localhost.
 func (u *UI) Handler() http.Handler {
 	u.pages = map[string]*template.Template{}
-	for _, p := range []string{"login", "setup", "home"} {
-		u.pages[p] = template.Must(template.ParseFS(assets, "templates/base.html", "templates/"+p+".html"))
+	funcs := template.FuncMap{"ago": ago}
+	for _, p := range []string{"login", "setup", "home", "connect", "repo", "missing"} {
+		u.pages[p] = template.Must(template.New("").Funcs(funcs).ParseFS(assets, "templates/base.html", "templates/"+p+".html"))
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.FileServerFS(assets))
@@ -56,6 +59,13 @@ func (u *UI) Handler() http.Handler {
 	mux.HandleFunc("POST /login", u.login)
 	mux.HandleFunc("POST /logout", u.signedIn(u.logout))
 	mux.HandleFunc("GET /{$}", u.signedIn(u.home))
+	mux.HandleFunc("GET /connect", u.signedIn(u.connectPage))
+	mux.HandleFunc("POST /connect", u.signedIn(u.connect))
+	mux.HandleFunc("GET /repos/{name}", u.signedIn(u.repoPage))
+	mux.HandleFunc("POST /repos/{name}/refresh", u.signedIn(u.refresh))
+	mux.HandleFunc("POST /repos/{name}/settings", u.signedIn(u.repoAction(u.saveSettings)))
+	mux.HandleFunc("POST /repos/{name}/token", u.signedIn(u.repoAction(u.saveToken)))
+	mux.HandleFunc("POST /repos/{name}/remove", u.signedIn(u.removeRepo))
 	// Branches run on <name>.localhost, which browsers may treat as the same
 	// site. This refuses their form posts too, unlike a SameSite cookie.
 	guarded := http.NewCrossOriginProtection().Handler(mux)
@@ -64,7 +74,7 @@ func (u *UI) Handler() http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<18)
 		guarded.ServeHTTP(w, r)
 	})
 }
@@ -74,6 +84,11 @@ type view struct {
 	Err    string
 	Name   string // the username typed before
 	Checks []box.Check
+	Repos  []*repos.Repo
+	Repo   *repoView
+	Input  repos.Input // typed into the connect form before
+	NoKey  bool        // secrets cannot be stored
+	Reload bool        // something is still going on
 }
 
 func (u *UI) render(w http.ResponseWriter, r *http.Request, status int, page string, v view) {
@@ -91,10 +106,6 @@ func (u *UI) render(w http.ResponseWriter, r *http.Request, status int, page str
 func fail(w http.ResponseWriter, err error) {
 	log.Print(err)
 	http.Error(w, "BranchBox could not read or write its records; see its logs.", http.StatusInternalServerError)
-}
-
-func (u *UI) home(w http.ResponseWriter, r *http.Request) {
-	u.render(w, r, http.StatusOK, "home", view{Checks: u.Checks(r.Context())})
 }
 
 func hashToken(t string) []byte { h := sha256.Sum256([]byte(t)); return h[:] }
