@@ -1,0 +1,17 @@
+# The web version of BranchBox. Start it with: docker compose up -d --build
+name: branchbox
+services:
+  branchbox:
+    build: .
+    init: true
+    restart: unless-stopped
+    # Only this machine can open it. Whoever controls BranchBox controls Docker,
+    # and with it the machine, so do not publish it on a network.
+    ports: ["127.0.0.1:${BRANCHBOX_PORT:-8090}:8080"]
+    environment:
+      BRANCHBOX_PORT: ${BRANCHBOX_PORT:-8090}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - data:/var/lib/branchbox
+volumes:
+  data:

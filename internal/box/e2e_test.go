@@ -86,7 +86,7 @@ func TestEndToEnd(t *testing.T) {
 	git("checkout", "-q", "e2e-main")
 
 	var out, log bytes.Buffer
-	m := &Manager{home: filepath.Join(t.TempDir(), "home"), port: 18080, proxy: "branchbox-e2e-proxy", out: &out, log: &log}
+	m := &Manager{home: filepath.Join(t.TempDir(), "home"), port: 18080, proxy: "branchbox-e2e-proxy", prefix: cliPrefix, out: &out, log: &log}
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()

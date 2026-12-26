@@ -2,6 +2,7 @@
 package box
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ const (
 	defaultPort  = 8080
 	projectLabel = "com.docker.compose.project"
 	serviceLabel = "com.docker.compose.service"
+	cliPrefix    = "branchbox-"
 )
 
 var anonymousVolume = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -31,13 +33,19 @@ var anonymousVolume = regexp.MustCompile(`^[0-9a-f]{64}$`)
 type Manager struct {
 	home     string
 	port     int
-	proxy    string // container name
+	proxy    string // name or ID of the container that branches are reached through
+	prefix   string // of the Compose projects
 	out, log io.Writer
+
+	// Set when BranchBox runs in a container of its own; see NewServer.
+	gateway *Gateway
+	data    *mount
 }
 
 // state describes one environment.
 type state struct {
 	Name    string `json:"name"`
+	Prefix  string `json:"prefix,omitempty"` // default: cliPrefix
 	Branch  string `json:"branch"`
 	Commit  string `json:"commit"`
 	GitDir  string `json:"gitDir"`
@@ -54,11 +62,11 @@ type state struct {
 	Data string `json:"data,omitempty"`
 }
 
-func (s *state) project() string { return "branchbox-" + s.Name }
+func (s *state) project() string { return cmp.Or(s.Prefix, cliPrefix) + s.Name }
 
 // NewManager reads BRANCHBOX_HOME and BRANCHBOX_PORT.
 func NewManager(out, log io.Writer) (*Manager, error) {
-	m := &Manager{port: defaultPort, proxy: proxyName, out: out, log: log, home: os.Getenv("BRANCHBOX_HOME")}
+	m := &Manager{port: defaultPort, proxy: proxyName, prefix: cliPrefix, out: out, log: log, home: os.Getenv("BRANCHBOX_HOME")}
 	if m.home == "" {
 		data := os.Getenv("XDG_DATA_HOME")
 		if data == "" {

@@ -21,14 +21,19 @@ type UpOptions struct {
 	From  string // a running branch whose PostgreSQL database is copied
 }
 
-// Up builds and starts the branch's latest local commit.
+// Up builds and starts the latest local commit of a branch of the repository in
+// the current folder.
 func (m *Manager) Up(ctx context.Context, branch string, o UpOptions) error {
-	if o.Data != "" && o.From != "" {
-		return errors.New("use either --data or --from, not both")
-	}
-	r, err := openRepo(ctx)
+	r, err := openRepo(ctx, "")
 	if err != nil {
 		return err
+	}
+	return m.up(ctx, r, branch, o)
+}
+
+func (m *Manager) up(ctx context.Context, r *repo, branch string, o UpOptions) error {
+	if o.Data != "" && o.From != "" {
+		return errors.New("use either --data or --from, not both")
 	}
 	commit, err := r.commit(ctx, branch)
 	if err != nil {
@@ -40,7 +45,7 @@ func (m *Manager) Up(ctx context.Context, branch string, o UpOptions) error {
 	if err := m.checkPort(ctx); err != nil {
 		return err
 	}
-	name := Slug(branch)
+	name := r.envName(branch)
 	unlock, err := m.lock(ctx, "env-"+name)
 	if err != nil {
 		return err
@@ -50,7 +55,7 @@ func (m *Manager) Up(ctx context.Context, branch string, o UpOptions) error {
 	s, err := m.load(name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		s, err = &state{Name: name, Branch: branch, GitDir: r.gitDir, Empty: true}, nil
+		s, err = &state{Name: name, Prefix: m.prefix, Branch: branch, GitDir: r.gitDir, Empty: true}, nil
 	case err != nil:
 		return err
 	case s.GitDir != r.gitDir || s.Branch != branch:
@@ -189,6 +194,11 @@ func (m *Manager) prepare(ctx context.Context, s *state, cfg *Config, src string
 	}
 	if err := f.isolate(cfg, src); err != nil {
 		return err
+	}
+	if m.data != nil {
+		if err := m.useHostPaths(f, src); err != nil {
+			return err
+		}
 	}
 	if err := m.writeCompose(s, f); err != nil {
 		return err

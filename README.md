@@ -20,7 +20,9 @@ $ branchbox down feature/login      # remove the containers, keep the databases
 $ branchbox delete feature/login    # remove everything, databases included
 ```
 
-Version 1 runs on your own machine, with Docker only.
+BranchBox runs on your own machine, with Docker only. There are two ways to use it:
+the command line, described first, and a [web version](#web-version), which is
+being built.
 
 ## Install
 
@@ -141,6 +143,30 @@ branches.
 | --- | --- |
 | `BRANCHBOX_PORT` | Port of the URLs (default `8080`) |
 | `BRANCHBOX_HOME` | Where clones, state and dumps are kept (default `~/.local/share/branchbox`) |
+
+## Web version
+
+This is the first part: BranchBox runs in a container, and you can create your
+account and sign in. Connecting repositories and deploying branches from the page
+come next.
+
+```
+docker compose up -d --build        # in a clone of this repository
+```
+
+Open http://localhost:8090 and create your account. The page then shows a system
+check, which tries what deploying a branch will need.
+
+- **Address:** one port serves everything, the UI on `localhost` and each branch on
+  `<repository>-<branch>.localhost`. Choose another port with `BRANCHBOX_PORT`.
+- **Access:** BranchBox controls Docker through `/var/run/docker.sock`, and whoever
+  controls Docker controls the machine. The port is only open to your own machine;
+  do not publish it on a network. Code from the branches you deploy has the same
+  power, because a Compose file can mount any folder.
+- **Data:** accounts and branches are kept in the volume `branchbox_data`.
+  `docker compose down` keeps it, `docker compose down -v` deletes it.
+- **Command line:** it goes on working next to the web version. The two do not see
+  each other's branches.
 
 ## Develop
 

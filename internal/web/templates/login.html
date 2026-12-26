@@ -1,0 +1,7 @@
+{{define "content"}}<img class="logo" src="/static/logo.svg" alt="">
+<h1>Sign in to BranchBox</h1>
+{{with .Err}}<p class="error" role="alert">{{.}}</p>{{end}}
+<form method="post" action="/login" class="card">
+<label for="u">Username</label><input id="u" name="username" autocomplete="username" value="{{.Name}}" required autofocus>
+<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
+<button>Sign in</button></form>{{end}}

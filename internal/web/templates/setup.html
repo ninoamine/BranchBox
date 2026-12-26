@@ -1,0 +1,10 @@
+{{define "content"}}<img class="logo" src="/static/logo.svg" alt="">
+<h1>Welcome to BranchBox</h1>
+{{with .Err}}<p class="error" role="alert">{{.}}</p>{{end}}
+<form method="post" action="/setup" class="card">
+<p>Create your account. It is the only one.</p>
+<label for="u">Username</label><input id="u" name="username" autocomplete="username" value="{{.Name}}" maxlength="64" required autofocus>
+<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="new-password" minlength="10" aria-describedby="ph" required>
+<p class="hint" id="ph">At least 10 characters</p>
+<label for="c">Confirm password</label><input id="c" name="confirm" type="password" autocomplete="new-password" required>
+<button>Create account</button></form>{{end}}
