@@ -55,7 +55,7 @@ func LoadConfig(dirs ...string) (*Config, error) {
 		}
 		return parseConfig(raw)
 	}
-	return nil, fmt.Errorf("no %s in the branch or in the repository root; create one like this:\n\n%s", ConfigFile, configExample)
+	return nil, fmt.Errorf("no %s in the branch or in the repository; create one like this:\n\n%s", ConfigFile, configExample)
 }
 
 func parseConfig(raw []byte) (*Config, error) {

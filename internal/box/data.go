@@ -60,21 +60,21 @@ func (m *Manager) dumpBranch(ctx context.Context, s *state, r *repo, from string
 		return "", err
 	}
 	if src.Name == s.Name {
-		return "", fmt.Errorf("--from needs another branch than %s itself", s.Branch)
+		return "", fmt.Errorf("the data must come from another branch than %s itself", s.Branch)
 	}
 	if src.GitDir != r.gitDir {
 		return "", fmt.Errorf("%s belongs to another repository: %s", from, filepath.Dir(src.GitDir))
 	}
 	if src.Empty {
-		return "", fmt.Errorf("the databases of %s are not set up yet; run this first: branchbox up %s", from, from)
+		return "", fmt.Errorf("the databases of %s are not set up yet; %s", from, m.advice("run this first: branchbox up "+from, "deploy it first"))
 	}
-	cfg, err := LoadConfig(filepath.Join(m.dir(src.Name), "src"), r.root)
+	cfg, err := r.config(ctx, filepath.Join(m.dir(src.Name), "src"))
 	if err != nil {
 		return "", err
 	}
 	db, err := findPostgres(ctx, src, cfg)
 	if stopped := (stoppedError{}); errors.As(err, &stopped) {
-		return "", fmt.Errorf("%s of %s is not running; start it with: branchbox up %s", stopped.service, from, from)
+		return "", fmt.Errorf("%s of %s is not running; %s", stopped.service, from, m.advice("start it with: branchbox up "+from, "deploy it first"))
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s cannot be copied: %w", from, err)
@@ -172,7 +172,8 @@ func (m *Manager) fill(ctx context.Context, s *state, cfg *Config) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("could not load %s into %s: %w\nTry another dump: branchbox up %s --data <file>", s.Data, service, err, s.Branch)
+		return fmt.Errorf("could not load %s into %s: %w\n%s", s.Data, service, err,
+			m.advice("Try another dump: branchbox up "+s.Branch+" --data <file>", "Start over with other data."))
 	}
 	return nil
 }

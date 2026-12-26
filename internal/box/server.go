@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -135,27 +136,33 @@ func (s *Server) checkFiles(ctx context.Context) error {
 // BranchBox's data.
 const checkoutVolume = "branchbox-checkout"
 
-// useHostPaths rewrites what a Compose project mounts from the checkout. Docker
-// resolves such a path on its host, where the checkout is inside a volume; left
-// alone, the app would get an empty folder and no error.
-func (m *Manager) useHostPaths(f *composeFile, src string) error {
-	root, err := os.OpenRoot(src)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	base, err := filepath.Rel(m.home, src)
-	if err != nil {
-		return err
-	}
-	// translate returns the mount for a path in the checkout, or nil for one
-	// that is elsewhere on the Docker host.
+// useHostPaths rewrites what a Compose project mounts from dirs, which are the
+// checkout and other folders of the environment. Docker resolves such a path on
+// its host, where they are inside a volume; left alone, the app would get an
+// empty folder and no error.
+func (m *Manager) useHostPaths(f *composeFile, dirs ...string) error {
+	// translate returns the mount for a path in dirs, or nil for one that is
+	// elsewhere on the Docker host.
 	translate := func(source, target string, readOnly, create bool) (object, error) {
-		rel, err := filepath.Rel(src, source)
-		if err != nil || !filepath.IsLocal(rel) {
+		var dir, rel string
+		for _, d := range dirs {
+			if r, err := filepath.Rel(d, source); err == nil && filepath.IsLocal(r) {
+				dir, rel = d, r
+			}
+		}
+		if dir == "" {
 			return nil, nil
 		}
-		// The root refuses links that lead out of the checkout.
+		base, err := filepath.Rel(m.home, dir)
+		if err != nil {
+			return nil, err
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		// The root refuses links that lead out of it.
 		_, err = root.Stat(rel)
 		if create && errors.Is(err, fs.ErrNotExist) {
 			err = root.MkdirAll(rel, 0o755) // Docker does this too
@@ -240,4 +247,90 @@ func (m *Manager) useHostPaths(f *composeFile, src string) error {
 		}
 	}
 	return nil
+}
+
+// Deployment says what to deploy.
+type Deployment struct {
+	Repo   string // the repository's name, which starts the environment's name
+	GitDir string // a bare copy of the repository
+	Branch string
+	Env    string // the text of the .env file
+	From   string // the environment whose PostgreSQL is copied into new databases
+	Fresh  bool   // replace the databases
+}
+
+// with returns a Manager that writes to w.
+func (s *Server) with(w io.Writer) *Manager {
+	m := *s.Manager
+	m.out, m.log = w, w
+	return &m
+}
+
+// Deploy builds and starts the latest commit of a branch. Like Stop and Delete,
+// it reports its progress to w.
+func (s *Server) Deploy(ctx context.Context, d Deployment, w io.Writer) error {
+	r := &repo{name: d.Repo, root: d.GitDir, gitDir: d.GitDir, bare: true, env: d.Env}
+	return s.with(w).up(ctx, r, d.Branch, UpOptions{From: d.From, Fresh: d.Fresh})
+}
+
+// Stop removes the containers and keeps the databases.
+func (s *Server) Stop(ctx context.Context, name string, w io.Writer) error {
+	m := s.with(w)
+	m.out = io.Discard // it speaks of commands
+	return m.Down(ctx, name)
+}
+
+// Delete removes the environment and its databases.
+func (s *Server) Delete(ctx context.Context, name string, w io.Writer) error {
+	return s.with(w).Delete(ctx, name)
+}
+
+// Tail returns the last lines that the services of an environment printed.
+func (s *Server) Tail(ctx context.Context, name, service string, n int) (string, error) {
+	var b strings.Builder
+	err := s.with(&b).Logs(ctx, name, LogsOptions{Service: service, Tail: strconv.Itoa(n)})
+	return b.String(), err
+}
+
+// Environment is a branch that was deployed.
+type Environment struct {
+	Name, Branch, Commit, URL string
+	GitDir                    string
+	Status                    string   // running, stopped or failed
+	Data                      string   // what its databases started with, if not empty
+	Services                  []string // those with a container
+}
+
+// Environments lists what was deployed from one repository, or from all with "".
+func (s *Server) Environments(ctx context.Context, gitDir string) ([]Environment, error) {
+	states, err := s.states()
+	if err != nil {
+		return nil, err
+	}
+	states = slices.DeleteFunc(states, func(x *state) bool { return gitDir != "" && x.GitDir != gitDir })
+	if len(states) == 0 {
+		return nil, nil
+	}
+	cs, err := containers(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	var out []Environment
+	for _, x := range states {
+		e := Environment{Name: x.Name, Branch: x.Branch, Commit: x.Commit, GitDir: x.GitDir, Data: x.Data, URL: s.url(x.Name), Status: "stopped"}
+		if c := webContainer(cs, x); c != nil && c.State == "running" {
+			e.Status = "running"
+		} else if c != nil && c.failed() {
+			e.Status = "failed"
+		}
+		for _, c := range cs {
+			if c.Project == x.project() {
+				e.Services = append(e.Services, c.Service)
+			}
+		}
+		slices.Sort(e.Services)
+		e.Services = slices.Compact(e.Services)
+		out = append(out, e)
+	}
+	return out, nil
 }

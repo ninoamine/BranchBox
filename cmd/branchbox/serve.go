@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ninoamine/branchbox/internal/box"
+	"github.com/ninoamine/branchbox/internal/deploy"
 	"github.com/ninoamine/branchbox/internal/repos"
 	"github.com/ninoamine/branchbox/internal/secret"
 	"github.com/ninoamine/branchbox/internal/store"
@@ -46,7 +47,12 @@ func serve(ctx context.Context) error {
 	if err := connected.FetchAll(ctx); err != nil {
 		return err
 	}
-	ui.Store, ui.Checks, ui.Repos = records, s.Checks, connected
+	jobs, err := deploy.New(background, records, connected, s, filepath.Join(s.Home(), "jobs"))
+	if err != nil {
+		return err
+	}
+	defer func() { stop(); jobs.Wait() }()
+	ui.Store, ui.Checks, ui.Repos, ui.Jobs, ui.Server = records, s.Checks, connected, jobs, s
 	if err := s.Connect(ctx); err != nil {
 		// The UI is still useful, for example to delete the branch in question.
 		log.Printf("could not reconnect to the running branches: %v", err)

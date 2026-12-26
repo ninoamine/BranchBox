@@ -1,0 +1,37 @@
+{{define "sources"}}{{range .}}<option value="{{.Name}}">A copy of {{.Branch}}</option>{{end}}{{end}}
+{{define "content"}}{{with .Branch}}<p class="crumb"><a href="/">Repositories</a> / <a href="/repos/{{.Repo}}">{{.Repo}}</a></p>
+<div class="title"><div><h1>{{.Name}}</h1>
+{{with .Env}}<p>{{template "status" .}}{{if and (eq .Status "running") (not .Busy)}} <a href="{{.URL}}" target="_blank" rel="noreferrer">{{.URL}}</a>{{end}}</p>
+<p class="hint">Deployed commit <code>{{printf "%.7s" .Commit}}</code>{{if .Old}}. The branch has newer commits.{{else if .Gone}}. The branch is no longer in the repository.{{end}}</p>
+{{else}}<p class="hint">Not deployed</p>{{end}}</div>
+{{if and .Env (not .Busy)}}<div class="actions">
+{{if .Latest}}<form method="post"><input type="hidden" name="b" value="{{.Name}}"><button name="action" value="deploy">{{if eq .Env.Status "stopped"}}Start{{else if .Env.Old}}Deploy latest commit{{else}}Deploy again{{end}}</button></form>{{end}}
+{{if .Env.Services}}<a class="btn quiet" href="/repos/{{.Repo}}/logs?b={{.Name}}">App logs</a>
+<form method="post"><input type="hidden" name="b" value="{{.Name}}"><button class="light" name="action" value="stop">Stop</button></form>{{end}}</div>{{end}}</div>
+{{with $.Err}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{if .Busy}}<form method="post" class="note bar"><span role="status">{{with index .Jobs 0}}{{if eq .Action "deploy"}}Deploying{{else if eq .Action "stop"}}Stopping{{else}}Deleting{{end}}{{end}}…</span>
+<input type="hidden" name="b" value="{{.Name}}"><button class="light" name="action" value="cancel">Cancel</button></form>
+{{else if not .Env}}<section class="card"><form method="post">
+<input type="hidden" name="b" value="{{.Name}}">
+<label for="from">Start with</label>
+<select id="from" name="from" aria-describedby="fh"><option value="">Empty databases</option>{{template "sources" .Sources}}</select>
+<p class="hint" id="fh">{{if .Sources}}A copy is made of PostgreSQL. The other branch is only read. Then the migrations of this branch run on it.{{else}}Once another branch is running, you can start with a copy of its data.{{end}}</p>
+<button name="action" value="deploy">Deploy</button></form></section>{{end}}
+{{with .Shown}}<h2>{{if eq .Action "deploy"}}Deployment{{else if eq .Action "stop"}}Stop{{else}}Removal{{end}} {{ago .Started}} {{template "outcome" .}}</h2>
+{{with .Problem}}<p class="error pre" role="alert">{{.}}</p>{{end}}
+{{with $.Branch.Output}}<pre class="log" tabindex="0" aria-label="Output" data-job="{{$.Branch.Shown.ID}}" data-next="{{.Next}}"{{if not .Done}} data-running="1"{{end}}>{{.Text}}</pre>{{end}}{{end}}
+{{if gt (len .Jobs) 1}}<h2>History</h2><section class="card"><table>
+<thead><tr><th scope="col">What</th><th scope="col">When</th><th scope="col">Took</th><th scope="col">Outcome</th></tr></thead>
+{{range .Jobs}}<tr><td><a href="/repos/{{$.Branch.Repo}}/branch?b={{$.Branch.Name}}&amp;job={{.ID}}">{{if eq .Action "deploy"}}Deploy{{else if eq .Action "stop"}}Stop{{else}}Delete{{end}}</a></td><td>{{ago .Started}}</td><td>{{if .Finished.IsZero}}{{else}}{{took .}}{{end}}</td><td>{{template "outcome" .}}</td></tr>
+{{end}}</table></section>{{end}}
+{{if and .Env (not .Busy)}}{{if .Latest}}<details class="remove"><summary>Start over with new data</summary>
+<p>The databases of this branch are deleted and set up again. Its migrations run on the new data.</p>
+<form method="post"><input type="hidden" name="b" value="{{.Name}}"><input type="hidden" name="fresh" value="1">
+<label for="again">Start with</label>
+<select id="again" name="from"><option value="">{{if .Env.Data}}The same data as before{{else}}Empty databases{{end}}</option>{{template "sources" .Sources}}</select>
+{{if .Env.Data}}<p class="hint">For empty databases, delete the branch below and deploy it again.</p>{{end}}
+<button class="danger" name="action" value="deploy">Replace the data and deploy</button></form></details>{{end}}
+<details class="remove"><summary>Delete this branch from BranchBox</summary>
+<p>Its containers and databases are deleted. The branch in your Git repository stays.</p>
+<form method="post"><input type="hidden" name="b" value="{{.Name}}"><button class="danger" name="action" value="delete">Delete with its databases</button></form></details>{{end}}
+<script src="/static/progress.js" defer></script>{{end}}{{end}}

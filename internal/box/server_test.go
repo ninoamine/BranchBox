@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -166,7 +167,8 @@ func TestInsideContainer(t *testing.T) {
 		"compose.yml": `services:
   web:
     build: .
-    volumes: ["./site:/usr/share/nginx/html:ro", "./uploads:/uploads"]
+    volumes: ["./site:/usr/share/nginx/html:ro", "./uploads:/uploads", "~/.kube:/kube"]
+    environment: {GREETING: "${GREETING:?}", PORT: "${BRANCHBOX_PORT:-none}"}
     secrets: [key]
     configs: [{source: extra, target: /etc/extra}]
 secrets: {key: {file: ./key.txt}}
@@ -202,13 +204,12 @@ configs: {extra: {file: ./extra.txt}}
 			t.Errorf("%s: %s", c.Name, c.Detail)
 		}
 	}
-	r, err := openRepo(ctx, dir)
-	if err != nil {
+	bare := t.TempDir()
+	if _, err := output(ctx, "", "git", "clone", "-q", "--bare", dir, bare); err != nil {
 		t.Fatal(err)
 	}
-	r.name = "e2e"
 	defer func() {
-		if err := s.Delete(ctx, "e2e-main"); err != nil {
+		if err := s.Delete(ctx, "e2e-main", &log); err != nil {
 			t.Error(err)
 		}
 		left, err := lines(ctx, "ps", "-aq", "--filter", "label="+projectLabel+"=branchboxd-e2e-main")
@@ -216,7 +217,12 @@ configs: {extra: {file: ./extra.txt}}
 			t.Errorf("left behind: %v %v", left, err)
 		}
 	}()
-	if err := s.up(ctx, r, "main", UpOptions{}); err != nil {
+	d := Deployment{Repo: "e2e", GitDir: bare, Branch: "main"}
+	if err := s.Deploy(ctx, d, &log); err == nil || !strings.Contains(err.Error(), "GREETING") {
+		t.Fatalf("a missing setting: %v", err)
+	}
+	d.Env = "GREETING='hi there'\n"
+	if err := s.Deploy(ctx, d, &log); err != nil {
 		t.Fatalf("%v\n%s", err, log.String())
 	}
 	get := func(s *Server) string {
@@ -237,12 +243,26 @@ configs: {extra: {file: ./extra.txt}}
 		}
 		return out
 	}
+	if got := in("printenv", "GREETING", "PORT"); got != "hi there\nnone" { // not the server's own
+		t.Errorf("got %q", got)
+	}
 	if got := in("cat", "/run/secrets/key", "/etc/extra"); got != "a secreta config" {
+		t.Errorf("got %q", got)
+	}
+	if got := in("ls", "/kube"); got != "" { // the home folder is the branch's own
 		t.Errorf("got %q", got)
 	}
 	in("touch", "/uploads/new")
 	if _, err := os.Stat(filepath.Join(s.dir("e2e-main"), "src", "uploads", "new")); err != nil {
 		t.Error(err)
+	}
+
+	list, err := s.Environments(ctx, bare)
+	if err != nil || len(list) != 1 || list[0].Status != "running" || list[0].Branch != "main" || !slices.Equal(list[0].Services, []string{"web"}) {
+		t.Errorf("got %+v, %v", list, err)
+	}
+	if text, err := s.Tail(ctx, "e2e-main", "web", 50); err != nil || !strings.Contains(text, "GET /") {
+		t.Errorf("logs: got %q, %v", text, err)
 	}
 
 	// A replaced server finds the branches that are running.
@@ -258,5 +278,14 @@ configs: {extra: {file: ./extra.txt}}
 	}
 	if got := get(again); got != "from the repository" {
 		t.Errorf("after a restart: got %q", got)
+	}
+	if err := again.Stop(ctx, "e2e-main", &log); err != nil {
+		t.Error(err)
+	}
+	if list, err := again.Environments(ctx, ""); err != nil || len(list) != 1 || list[0].Status != "stopped" {
+		t.Errorf("got %+v, %v", list, err)
+	}
+	if strings.Contains(log.String(), "branchbox up") {
+		t.Errorf("the page has no commands:\n%s", log.String())
 	}
 }
