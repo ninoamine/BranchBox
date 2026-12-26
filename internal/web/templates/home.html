@@ -1,0 +1,7 @@
+{{define "content"}}<h1>Repositories</h1>
+<section class="card empty"><p>No repositories yet. Connecting one comes with the next version.</p></section>
+<h2>System check</h2>
+<section class="card"><table>
+{{range .Checks}}<tr><td><span class="pill {{if .OK}}ok{{else}}bad{{end}}">{{if .OK}}OK{{else}}Failed{{end}}</span></td>
+<th scope="row">{{.Name}}</th><td>{{.Detail}}</td></tr>
+{{end}}</table></section>{{end}}

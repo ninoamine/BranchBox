@@ -93,6 +93,13 @@ func (m *Manager) syncProxy(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if m.gateway != nil {
+		if err := m.joinNetworks(ctx, routes); err != nil {
+			return err
+		}
+		m.gateway.set(routes)
+		return nil
+	}
 	have, err := lines(ctx, "ps", "-a", "--filter", "name=^"+m.proxy+"$", "--format", `{{.State}}/{{.Label "`+proxyLabel+`"}}`)
 	if err != nil {
 		return err
@@ -114,6 +121,16 @@ func (m *Manager) syncProxy(ctx context.Context) error {
 			return fmt.Errorf("start the proxy on port %d (if the port is in use, free it or set BRANCHBOX_PORT): %w", m.port, err)
 		}
 	}
+	if err := m.joinNetworks(ctx, routes); err != nil {
+		return err
+	}
+	_, err = outputIn(ctx, strings.NewReader(proxyConfig(routes)), "", "docker", "exec", "-i", m.proxy,
+		"sh", "-c", reloadScript)
+	return err
+}
+
+// joinNetworks connects the proxy's container to the networks of the routes.
+func (m *Manager) joinNetworks(ctx context.Context, routes []route) error {
 	joined, err := lines(ctx, "inspect", "-f", `{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}`, m.proxy)
 	if err != nil {
 		return err
@@ -129,14 +146,15 @@ func (m *Manager) syncProxy(ctx context.Context) error {
 			joined = append(joined, n)
 		}
 	}
-	_, err = outputIn(ctx, strings.NewReader(proxyConfig(routes)), "", "docker", "exec", "-i", m.proxy,
-		"sh", "-c", reloadScript)
-	return err
+	return nil
 }
 
 // checkPort finds a busy port before the build instead of after it. Docker
 // still has the last word: under WSL, Windows programs are not visible here.
 func (m *Manager) checkPort(ctx context.Context) error {
+	if m.gateway != nil {
+		return nil // this process is listening on it
+	}
 	if up, err := lines(ctx, "ps", "-q", "--filter", "name=^"+m.proxy+"$", "--filter", "label="+proxyLabel+"="+strconv.Itoa(m.port)); err != nil || len(up) > 0 {
 		return err
 	}
@@ -153,6 +171,9 @@ func (m *Manager) checkPort(ctx context.Context) error {
 // probe asks the app for a page from inside the proxy, so the answer does not
 // depend on how the host reaches containers. It returns 0 for no answer.
 func (m *Manager) probe(ctx context.Context, r route, path string) int {
+	if m.gateway != nil {
+		return m.gateway.probe(ctx, r, path)
+	}
 	// wget fails on 4xx and 5xx, but still prints the status line we want.
 	out, _ := docker(ctx, "exec", m.proxy, "sh", "-c", `wget -S -T 5 -O /dev/null --header "Host: $1" "$2" 2>&1; true`,
 		"sh", fmt.Sprintf("%s.localhost:%d", r.name, m.port), fmt.Sprintf("http://%s:%d%s", r.container, r.port, path))

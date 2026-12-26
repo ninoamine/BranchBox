@@ -1,0 +1,9 @@
+{{define "base"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BranchBox</title><link rel="icon" href="/static/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"></head>
+<body>
+{{if .User}}<header><a class="brand" href="/"><img src="/static/logo.svg" alt="">BranchBox</a>
+<span class="user">{{.User}}</span><form method="post" action="/logout"><button class="quiet">Sign out</button></form></header>{{end}}
+<main{{if not .User}} class="narrow"{{end}}>
+{{template "content" .}}
+</main></body></html>{{end}}

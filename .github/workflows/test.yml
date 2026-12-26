@@ -19,3 +19,14 @@ jobs:
         run: go test -v ./...
         env:
           BRANCHBOX_E2E: "1"
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up -d --build
+      - name: The setup page answers, and no other host name reaches it
+        run: |
+          curl -sSfL --retry 20 --retry-all-errors --retry-delay 1 http://localhost:8090 | grep "Create your account"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: example.com' http://localhost:8090)" = 404
+      - if: failure()
+        run: docker compose logs

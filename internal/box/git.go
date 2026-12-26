@@ -9,17 +9,27 @@ import (
 )
 
 type repo struct {
+	name   string // prefix of its environments' names, if several repositories are in use
 	root   string // top of the checkout the command runs in
 	gitDir string // shared .git directory: identifies the repository
 }
 
-func openRepo(ctx context.Context) (*repo, error) {
-	root, err := output(ctx, "", "git", "rev-parse", "--show-toplevel")
+// openRepo opens the repository that dir, or the current folder, is part of.
+func openRepo(ctx context.Context, dir string) (*repo, error) {
+	root, err := output(ctx, dir, "git", "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, fmt.Errorf("run this inside a Git repository: %w", err)
 	}
-	dir, err := output(ctx, root, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")
-	return &repo{root: root, gitDir: dir}, err
+	gitDir, err := output(ctx, root, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return &repo{root: root, gitDir: gitDir}, err
+}
+
+// envName names the environment of a branch.
+func (r *repo) envName(branch string) string {
+	if r.name == "" {
+		return Slug(branch)
+	}
+	return Slug(r.name + "/" + branch)
 }
 
 // commit returns the latest local commit of a branch.
