@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A small app with PostgreSQL and Valkey. It answers with the greeting from
@@ -136,12 +137,49 @@ func TestEndToEnd(t *testing.T) {
 	want("e2e-other", "bonjour 2")
 	want("e2e-nothing", "no running environment")
 
+	// Logs and commands reach the right branch and service.
+	logs := func(branch string, o LogsOptions) string {
+		t.Helper()
+		out.Reset()
+		must(m.Logs(ctx, branch, o))
+		return out.String()
+	}
+	if l := logs("e2e-main", LogsOptions{}); !strings.Contains(l, "CREATE TABLE") || !strings.Contains(l, "ready to accept connections") {
+		t.Fatalf("logs of all services:\n%s", l)
+	}
+	if l := logs("e2e/other", LogsOptions{Service: "app"}); !strings.Contains(l, "UPDATE 1") || strings.Contains(l, "ready to accept connections") {
+		t.Fatalf("logs of the app:\n%s", l)
+	}
+	if l := logs("e2e/other", LogsOptions{Service: "db", Tail: "1"}); strings.Count(l, "\n") != 1 {
+		t.Fatalf("logs with a tail of 1:\n%s", l)
+	}
+	if err := m.Logs(ctx, "e2e-main", LogsOptions{Service: "web"}); err == nil || !strings.Contains(err.Error(), "only for: app, cache, db") {
+		t.Fatalf("got %v", err)
+	}
+	followed, cancel := context.WithTimeout(ctx, 3*time.Second)
+	must(m.Logs(followed, "e2e-main", LogsOptions{Follow: true}))
+	if followed.Err() == nil {
+		t.Fatal("logs stopped following")
+	}
+	cancel()
+	out.Reset()
+	must(m.Exec(ctx, "e2e/other", "db", strings.NewReader("select word from greeting"), "psql", "-U", "postgres", "-At"))
+	if out.String() != "bonjour\n" {
+		t.Fatalf("exec: %q", out.String())
+	}
+	if err := m.Exec(ctx, "e2e-main", "db", nil, "sh", "-c", "exit 7"); err != (ExitError{7}) {
+		t.Fatalf("got %v", err)
+	}
+
 	// Both databases survive down and up, and the seed does not run twice.
 	in("db", "psql", "-U", "postgres", "-c", "INSERT INTO seeded VALUES (3)")
 	in("cache", "valkey-cli", "set", "k", "kept")
 	must(m.Down(ctx, "e2e-main"))
 	want("e2e-main", "no running environment")
 	want("e2e-other", "bonjour 2")
+	if err := m.Logs(ctx, "e2e-main", LogsOptions{}); err == nil || !strings.Contains(err.Error(), "branchbox up e2e-main") {
+		t.Fatalf("got %v", err)
+	}
 	must(m.Up(ctx, "e2e-main", UpOptions{}))
 	want("e2e-main", "hello 3")
 	if v := in("cache", "valkey-cli", "get", "k"); v != "kept" {
@@ -163,6 +201,12 @@ func TestEndToEnd(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), `relation "missing" does not exist`) {
 		t.Fatalf("the migration error is not shown:\n%s", log.String())
+	}
+	if l := logs("e2e-main", LogsOptions{Service: "app"}); !strings.Contains(l, `relation "missing" does not exist`) {
+		t.Fatalf("logs of a stopped app:\n%s", l)
+	}
+	if err := m.Exec(ctx, "e2e-main", "app", nil, "true"); err == nil || !strings.Contains(err.Error(), "branchbox logs e2e-main app") {
+		t.Fatalf("got %v", err)
 	}
 	out.Reset()
 	must(m.List(ctx))
