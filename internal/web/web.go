@@ -71,6 +71,7 @@ func (u *UI) Handler() http.Handler {
 	mux.HandleFunc("POST /repos/{name}/remove", u.signedIn(u.removeRepo))
 	mux.HandleFunc("GET /repos/{name}/branch", u.signedIn(u.branchPage))
 	mux.HandleFunc("POST /repos/{name}/branch", u.signedIn(u.branchAction))
+	mux.HandleFunc("GET /repos/{name}/latest", u.signedIn(u.latestJob))
 	mux.HandleFunc("GET /repos/{name}/logs", u.signedIn(u.logsPage))
 	mux.HandleFunc("GET /jobs/{id}/output", u.signedIn(u.jobOutput))
 	// Branches run on <name>.localhost, which browsers may treat as the same

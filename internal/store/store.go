@@ -49,6 +49,7 @@ var migrations = []string{
 		finished INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX jobs_env ON jobs (env, id);`,
+	`ALTER TABLE jobs ADD COLUMN cause TEXT NOT NULL DEFAULT '';`,
 }
 
 // Store is safe for concurrent use.

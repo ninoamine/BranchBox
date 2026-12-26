@@ -74,6 +74,7 @@ type Request struct {
 	// replace the databases that the branch has.
 	From  string
 	Fresh bool
+	Cause string // see store.Job
 }
 
 // Start begins a job in the background.
@@ -90,7 +91,7 @@ func (s *Service) Start(ctx context.Context, q Request) error {
 	if s.ctx.Err() != nil {
 		return s.ctx.Err()
 	}
-	id, err := s.store.StartJob(ctx, q.Repo, env, q.Action)
+	id, err := s.store.StartJob(ctx, q.Repo, env, q.Action, q.Cause)
 	if err != nil {
 		return err
 	}

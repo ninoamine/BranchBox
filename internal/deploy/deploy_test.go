@@ -175,7 +175,7 @@ func TestJobs(t *testing.T) {
 	}
 
 	// A job that was running when BranchBox was killed.
-	id, err := db.StartJob(ctx, "shop", env, Deploy)
+	id, err := db.StartJob(ctx, "shop", env, Deploy, "")
 	if err != nil {
 		t.Fatal(err)
 	}

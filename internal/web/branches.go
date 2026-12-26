@@ -206,6 +206,20 @@ func (u *UI) logsPage(w http.ResponseWriter, r *http.Request) {
 	u.render(w, r, http.StatusOK, "logs", view{Err: problem, Logs: v})
 }
 
+// latestJob lets the branch page notice what BranchBox does on its own.
+func (u *UI) latestJob(w http.ResponseWriter, r *http.Request) {
+	jobs, err := u.Jobs.Jobs(r.Context(), box.EnvName(r.PathValue("name"), r.FormValue("b")))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if len(jobs) > 0 {
+		_, _ = fmt.Fprint(w, jobs[0].ID)
+	}
+}
+
 // jobOutput is what the script on the branch page asks for.
 func (u *UI) jobOutput(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
