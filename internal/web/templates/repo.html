@@ -1,0 +1,34 @@
+{{define "content"}}{{with .Repo}}<p class="crumb"><a href="/">Repositories</a></p>
+<div class="title"><div><h1>{{.Name}}</h1><p class="hint">{{.URL}}</p></div>
+<form method="post" action="/repos/{{.Name}}/refresh"><button class="light"{{if .Fetching}} disabled{{end}}>{{if .Fetching}}Updating…{{else}}Update now{{end}}</button></form></div>
+{{with $.Err}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{with .Problem}}<p class="error" role="alert">The last update failed. {{.}}</p>{{end}}
+{{if $.NoKey}}{{template "nokey"}}{{end}}
+<h2>Branches</h2>
+<section class="card">{{if .Branches}}<table>
+<thead><tr><th scope="col">Branch</th><th scope="col">Latest commit</th><th scope="col">When</th></tr></thead>
+{{range .Branches}}<tr><th scope="row">{{.Name}}{{if .Default}} <span class="pill">default</span>{{end}}</th>
+<td>{{.Subject}}<div class="hint"><code>{{printf "%.7s" .Commit}}</code> by {{.Author}}</div></td><td class="nowrap">{{ago .Time}}</td></tr>
+{{end}}</table>{{with .More}}<p class="hint">{{.}} older branches are not shown.</p>{{end}}
+{{else if .Fetching}}<p class="empty" role="status">Downloading the repository…</p>
+{{else if .Fetched.IsZero}}<p class="empty">Nothing was downloaded yet.</p>
+{{else}}<p class="empty">This repository has no branches yet.</p>{{end}}</section>
+{{if not .Fetched.IsZero}}<p class="hint">Updated {{ago .Fetched}}</p>{{end}}
+<h2>Settings</h2>
+<section class="card">{{if .Locked}}<p class="error">{{.Locked}}. Start BranchBox with the key you used before. If it is lost, remove this repository and connect it again.</p>{{else}}
+<form method="post" action="/repos/{{.Name}}/settings">
+{{if .Settings}}<fieldset><legend>Saved settings. Their values are not shown.</legend>
+{{range .Settings}}<label class="check"><code>{{.}}</code><span><input type="checkbox" name="remove" value="{{.}}" aria-label="Remove {{.}}"> Remove</span></label>{{end}}</fieldset>
+{{else}}<p>No settings. Add what the app reads from its .env file.</p>{{end}}
+<label for="settings">Add or replace</label>
+<textarea id="settings" name="settings" rows="4" spellcheck="false" autocomplete="off" placeholder="NAME=value"{{if $.NoKey}} disabled{{end}}>{{.NewSettings}}</textarea>
+<button{{if $.NoKey}} disabled{{end}}>Save settings</button></form>{{end}}</section>
+<h2>Access token</h2>
+<section class="card"><form method="post" action="/repos/{{.Name}}/token">
+<label for="token">{{if .HasToken}}A token is saved. Enter a new one to replace it{{else}}No token is saved. A private repository needs one{{end}}</label>
+<input id="token" name="token" type="password" autocomplete="off" required{{if $.NoKey}} disabled{{end}}>
+<button{{if $.NoKey}} disabled{{end}}>Save token</button></form>
+{{if .HasToken}}<form method="post" action="/repos/{{.Name}}/token"><button class="light">Remove the token</button></form>{{end}}</section>
+<details class="remove"><summary>Remove this repository</summary>
+<p>BranchBox forgets the repository, its settings and its token. Nothing changes at the Git host.</p>
+<form method="post" action="/repos/{{.Name}}/remove"><button class="danger">Remove {{.Name}}</button></form></details>{{end}}{{end}}

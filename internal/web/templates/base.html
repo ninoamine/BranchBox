@@ -1,9 +1,11 @@
 {{define "base"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BranchBox</title><link rel="icon" href="/static/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"></head>
+<title>BranchBox</title><link rel="icon" href="/static/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css">{{if .Reload}}<meta http-equiv="refresh" content="2">{{end}}</head>
 <body>
 {{if .User}}<header><a class="brand" href="/"><img src="/static/logo.svg" alt="">BranchBox</a>
 <span class="user">{{.User}}</span><form method="post" action="/logout"><button class="quiet">Sign out</button></form></header>{{end}}
 <main{{if not .User}} class="narrow"{{end}}>
 {{template "content" .}}
 </main></body></html>{{end}}
+{{define "state"}}{{if .Fetching}}<span class="pill busy">Updating</span>{{else if .Problem}}<span class="pill bad">Failed</span>{{else}}{{ago .Fetched}}{{end}}{{end}}
+{{define "nokey"}}<p class="note">BranchBox cannot store access tokens or settings yet, because it has no key to encrypt them with. In the folder where you start it, run <code>echo "BRANCHBOX_SECRET_KEY=$(openssl rand -hex 32)" &gt;&gt; .env</code>, then <code>docker compose up -d</code>.</p>{{end}}

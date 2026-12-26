@@ -30,6 +30,14 @@ var migrations = []string{
 		user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
 		expires INTEGER NOT NULL
 	);`,
+	`CREATE TABLE repos (
+		name     TEXT PRIMARY KEY,
+		url      TEXT NOT NULL,
+		token    BLOB, -- encrypted, like the settings
+		settings BLOB,
+		fetched  INTEGER NOT NULL DEFAULT 0,
+		problem  TEXT NOT NULL DEFAULT ''
+	);`,
 }
 
 // Store is safe for concurrent use.

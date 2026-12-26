@@ -146,16 +146,28 @@ branches.
 
 ## Web version
 
-This is the first part: BranchBox runs in a container, and you can create your
-account and sign in. Connecting repositories and deploying branches from the page
-come next.
+What works so far: BranchBox runs in a container, and you can connect repositories
+and see their branches. Deploying a branch from the page comes next.
+
+In a clone of this repository, create a key once, then start BranchBox:
 
 ```
-docker compose up -d --build        # in a clone of this repository
+echo "BRANCHBOX_SECRET_KEY=$(openssl rand -hex 32)" >> .env
+docker compose up -d --build
 ```
 
-Open http://localhost:8090 and create your account. The page then shows a system
-check, which tries what deploying a branch will need.
+Open http://localhost:8090, create your account and connect a repository by its
+HTTPS address. The system check on the first page tries what deploying a branch
+will need.
+
+- **Private repositories** need an access token that can read them. On GitHub,
+  create a [fine-grained token](https://github.com/settings/personal-access-tokens/new)
+  for only that repository, with the permission *Contents: Read-only*.
+- **Settings** are what you have in the `.env` file on your machine. The branches
+  will get them when they are deployed.
+- **Secrets:** the token and the settings are encrypted with `BRANCHBOX_SECRET_KEY`,
+  and the page never shows them again. Keep the key: with another one, you have to
+  enter them again.
 
 - **Address:** one port serves everything, the UI on `localhost` and each branch on
   `<repository>-<branch>.localhost`. Choose another port with `BRANCHBOX_PORT`.

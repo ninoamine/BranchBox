@@ -1,0 +1,327 @@
+// Package repos connects Git repositories and keeps a copy of each.
+package repos
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ninoamine/branchbox/internal/box"
+	"github.com/ninoamine/branchbox/internal/secret"
+	"github.com/ninoamine/branchbox/internal/store"
+)
+
+const (
+	checkTimeout = 20 * time.Second
+	fetchTimeout = 15 * time.Minute
+	maxName      = 30 // leaves room for the branch in a host name
+)
+
+// Invalid is an error whose text tells the user what to change.
+type Invalid struct{ msg string }
+
+func (e Invalid) Error() string { return e.msg }
+
+func invalid(f string, a ...any) error { return Invalid{fmt.Sprintf(f, a...)} }
+
+// Repo is a connected repository, without its secrets.
+type Repo struct {
+	Name, URL string
+	HasToken  bool
+	Fetched   time.Time // zero before the first success
+	Problem   string    // why the last fetch failed
+	Fetching  bool
+}
+
+// Service is safe for concurrent use.
+type Service struct {
+	ctx   context.Context // ends the fetches in the background
+	store *store.Store
+	key   *secret.Box
+	dir   string
+
+	mu   sync.Mutex
+	busy map[string]bool // being fetched
+	wg   sync.WaitGroup
+}
+
+// New keeps the copies in dir. A nil key works for public repositories without
+// settings. Fetches stop when ctx ends.
+func New(ctx context.Context, s *store.Store, key *secret.Box, dir string) (*Service, error) {
+	return &Service{ctx: ctx, store: s, key: key, dir: dir, busy: map[string]bool{}}, os.MkdirAll(dir, 0o700)
+}
+
+// Wait returns once no fetch is running.
+func (s *Service) Wait() { s.wg.Wait() }
+
+// CanKeepSecrets reports whether there is a key to encrypt them with.
+func (s *Service) CanKeepSecrets() bool { return s.key != nil }
+
+func (s *Service) path(name string) string { return filepath.Join(s.dir, name+".git") }
+
+func (s *Service) view(r *store.Repo) *Repo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &Repo{Name: r.Name, URL: r.URL, HasToken: r.Token != nil, Fetched: r.Fetched, Problem: r.Problem, Fetching: s.busy[r.Name]}
+}
+
+// List returns every repository by name.
+func (s *Service) List(ctx context.Context) ([]*Repo, error) {
+	rs, err := s.store.Repos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []*Repo
+	for _, r := range rs {
+		out = append(out, s.view(r))
+	}
+	return out, nil
+}
+
+// Get returns store.ErrNotFound for an unknown name.
+func (s *Service) Get(ctx context.Context, name string) (*Repo, error) {
+	r, err := s.store.Repo(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return s.view(r), nil
+}
+
+// Input is what the user enters to connect a repository.
+type Input struct {
+	URL, Name, Token, Settings string
+}
+
+// Connect checks the access, saves the repository and starts the first fetch.
+func (s *Service) Connect(ctx context.Context, in Input) (string, error) {
+	u, err := parseURL(in.URL)
+	if err != nil {
+		return "", err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = strings.TrimSuffix(path.Base(u.Path), ".git")
+	}
+	if name = box.Slug(name); len(name) > maxName {
+		return "", invalid("Choose a name of up to %d characters; it becomes part of each branch's address.", maxName)
+	}
+	settings, err := ParseSettings(in.Settings)
+	if err != nil {
+		return "", Invalid{err.Error()}
+	}
+	r := &store.Repo{Name: name, URL: u.String()}
+	token := strings.TrimSpace(in.Token)
+	if r.Token, err = s.sealToken(r, token); err != nil {
+		return "", err
+	}
+	if r.Settings, err = s.sealSettings(name, settings); err != nil {
+		return "", err
+	}
+	if _, err := s.store.Repo(ctx, name); err == nil {
+		return "", taken(name)
+	}
+	if err := s.check(ctx, r.URL, token); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	leaving := s.busy[name]
+	s.mu.Unlock()
+	if leaving {
+		return "", invalid("The previous repository named %s is still being removed. Try again in a moment.", name)
+	}
+	if err := s.store.AddRepo(ctx, r); errors.Is(err, store.ErrExists) {
+		return "", taken(name)
+	} else if err != nil {
+		return "", err
+	}
+	s.Fetch(name)
+	return name, nil
+}
+
+func taken(name string) error {
+	return invalid("There is already a repository named %s. Choose another name.", name)
+}
+
+func (s *Service) check(ctx context.Context, address, token string) error {
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	if _, err := git(ctx, s.dir, address, token, "ls-remote", "--quiet", "--", address, "HEAD"); err != nil {
+		return Invalid{explain(err, token != "")}
+	}
+	return nil
+}
+
+func (s *Service) sealToken(r *store.Repo, token string) ([]byte, error) {
+	if token == "" {
+		return nil, nil
+	}
+	if strings.ContainsAny(token, " \r\n\t\x00") {
+		return nil, invalid("The access token cannot contain spaces or line breaks.")
+	}
+	if !strings.HasPrefix(r.URL, "https://") {
+		return nil, invalid("An access token is only sent over HTTPS. Use an https:// address.")
+	}
+	return s.seal([]byte(token), "token/"+r.Name)
+}
+
+func (s *Service) sealSettings(name string, list []Setting) ([]byte, error) {
+	if len(list) == 0 {
+		return nil, nil
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return nil, err
+	}
+	return s.seal(raw, "settings/"+name)
+}
+
+func (s *Service) seal(plain []byte, owner string) ([]byte, error) {
+	out, err := s.key.Seal(plain, owner)
+	if errors.Is(err, secret.ErrNoKey) {
+		return nil, Invalid{err.Error() + "."}
+	}
+	return out, err
+}
+
+// Settings returns the repository's settings, in the order they were added.
+func (s *Service) Settings(ctx context.Context, name string) ([]Setting, error) {
+	r, err := s.store.Repo(ctx, name)
+	if err != nil || r.Settings == nil {
+		return nil, err
+	}
+	raw, err := s.key.Open(r.Settings, "settings/"+name)
+	if err != nil {
+		return nil, err
+	}
+	var out []Setting
+	return out, json.Unmarshal(raw, &out)
+}
+
+// ChangeSettings removes the named settings, then adds or replaces those in
+// text, which is written like an .env file.
+func (s *Service) ChangeSettings(ctx context.Context, name, text string, remove []string) error {
+	changes, err := ParseSettings(text)
+	if err != nil {
+		return Invalid{err.Error()}
+	}
+	list, err := s.Settings(ctx, name)
+	if err != nil {
+		return err
+	}
+	list = slices.DeleteFunc(list, func(o Setting) bool { return slices.Contains(remove, o.Name) })
+	for _, c := range changes {
+		list = set(list, c)
+	}
+	sealed, err := s.sealSettings(name, list)
+	if err != nil {
+		return err
+	}
+	return s.store.SetSettings(ctx, name, sealed)
+}
+
+// ChangeToken replaces the access token after checking it, or removes it if it
+// is empty and the repository can be read without.
+func (s *Service) ChangeToken(ctx context.Context, name, token string) error {
+	r, err := s.store.Repo(ctx, name)
+	if err != nil {
+		return err
+	}
+	token = strings.TrimSpace(token)
+	sealed, err := s.sealToken(r, token)
+	if err != nil {
+		return err
+	}
+	if err := s.check(ctx, r.URL, token); err != nil {
+		return err
+	}
+	if err := s.store.SetToken(ctx, name, sealed); err != nil {
+		return err
+	}
+	s.Fetch(name)
+	return nil
+}
+
+// Remove forgets a repository and deletes its copy.
+func (s *Service) Remove(ctx context.Context, name string) error {
+	if err := s.store.DeleteRepo(ctx, name); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.busy[name] {
+		return nil // the fetch deletes the copy when it ends
+	}
+	return os.RemoveAll(s.path(name))
+}
+
+// FetchAll starts a fetch of every repository.
+func (s *Service) FetchAll(ctx context.Context) error {
+	rs, err := s.store.Repos(ctx)
+	for _, r := range rs {
+		s.Fetch(r.Name)
+	}
+	return err
+}
+
+// Fetch updates the copy in the background, unless that is happening already.
+func (s *Service) Fetch(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.busy[name] || s.ctx.Err() != nil {
+		return
+	}
+	s.busy[name] = true
+	s.wg.Go(func() {
+		err := s.fetch(name)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if errors.Is(err, store.ErrNotFound) { // removed in the meantime
+			err = os.RemoveAll(s.path(name))
+		}
+		if err != nil && s.ctx.Err() == nil {
+			log.Printf("fetch %s: %v", name, err)
+		}
+		delete(s.busy, name)
+	})
+}
+
+func (s *Service) fetch(name string) error {
+	r, err := s.store.Repo(s.ctx, name)
+	if err != nil {
+		return err
+	}
+	problem, token := "", []byte(nil)
+	if r.Token != nil {
+		if token, err = s.key.Open(r.Token, "token/"+name); err != nil {
+			problem = err.Error() + "."
+		}
+	}
+	if problem == "" {
+		ctx, cancel := context.WithTimeout(s.ctx, fetchTimeout)
+		defer cancel()
+		if err := fetch(ctx, s.path(name), r.URL, string(token)); err != nil {
+			if s.ctx.Err() != nil {
+				return s.ctx.Err() // BranchBox is stopping
+			}
+			problem = explain(err, token != nil)
+		}
+	}
+	return s.store.SetFetched(s.ctx, name, time.Now(), problem)
+}
+
+// Branches lists the branches as of the last fetch.
+func (s *Service) Branches(ctx context.Context, r *Repo) ([]Branch, error) {
+	if r.Fetched.IsZero() {
+		return nil, nil
+	}
+	return branches(ctx, s.path(r.Name))
+}

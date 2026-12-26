@@ -10,6 +10,9 @@ services:
     ports: ["127.0.0.1:${BRANCHBOX_PORT:-8090}:8080"]
     environment:
       BRANCHBOX_PORT: ${BRANCHBOX_PORT:-8090}
+      # Encrypts access tokens and settings. Keep it in the .env file next to
+      # this one; with another key they have to be entered again.
+      BRANCHBOX_SECRET_KEY: ${BRANCHBOX_SECRET_KEY:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - data:/var/lib/branchbox

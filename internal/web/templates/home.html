@@ -1,5 +1,10 @@
-{{define "content"}}<h1>Repositories</h1>
-<section class="card empty"><p>No repositories yet. Connecting one comes with the next version.</p></section>
+{{define "content"}}<div class="title"><h1>Repositories</h1>{{if .Repos}}<a class="btn" href="/connect">Connect a repository</a>{{end}}</div>
+{{if .Repos}}<section class="card"><table>
+<thead><tr><th scope="col">Name</th><th scope="col">Address</th><th scope="col">Last update</th></tr></thead>
+{{range .Repos}}<tr><th scope="row"><a href="/repos/{{.Name}}">{{.Name}}</a></th><td>{{.URL}}</td><td>{{template "state" .}}</td></tr>
+{{end}}</table></section>
+{{else}}<section class="card empty"><p>Connect a Git repository to see its branches here.</p>
+<a class="btn" href="/connect">Connect a repository</a></section>{{end}}
 <h2>System check</h2>
 <section class="card"><table>
 {{range .Checks}}<tr><td><span class="pill {{if .OK}}ok{{else}}bad{{end}}">{{if .OK}}OK{{else}}Failed{{end}}</span></td>
