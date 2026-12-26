@@ -127,6 +127,7 @@ func TestPages(t *testing.T) {
 	want("unknown branch", 200, "/repos/shop", "Settings")(read(b.Get(srv.URL + "/repos/shop/branch?b=none")))
 	want("logs", 200, "/repos/shop/logs", "\">&lt;hello&gt; from shop-feature-xweb")(read(b.Get(srv.URL + "/repos/shop/logs?service=web&b=feature%2Fx")))
 	want("logs of another service", 200, "/repos/shop/logs", "no container for that")(read(b.Get(srv.URL + "/repos/shop/logs?service=-f&b=feature%2Fx")))
+	want("latest", 200, "/repos/shop/latest", "1")(read(b.Get(srv.URL + "/repos/shop/latest?b=feature%2Fx")))
 	want("output", 200, "/jobs/1/output", "")(read(b.Get(srv.URL + "/jobs/1/output?from=0")))
 	want("no output", 404, "/jobs/9/output", "")(read(b.Get(srv.URL + "/jobs/9/output?from=0")))
 	want("remove in use", 409, "/repos/shop/remove", "Delete the deployed branches")(read(b.PostForm(srv.URL+"/repos/shop/remove", nil)))

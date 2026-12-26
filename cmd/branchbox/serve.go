@@ -17,6 +17,9 @@ import (
 	"github.com/ninoamine/branchbox/internal/web"
 )
 
+// watchEvery is how often repositories are checked for pushes.
+const watchEvery = time.Minute
+
 // serve runs the web version until ctx ends. The port is fixed: which one the
 // Docker host publishes is set in the Compose file.
 func serve(ctx context.Context) error {
@@ -44,9 +47,6 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	defer func() { stop(); connected.Wait() }() // before the records close
-	if err := connected.FetchAll(ctx); err != nil {
-		return err
-	}
 	jobs, err := deploy.New(background, records, connected, s, filepath.Join(s.Home(), "jobs"))
 	if err != nil {
 		return err
@@ -57,6 +57,12 @@ func serve(ctx context.Context) error {
 		// The UI is still useful, for example to delete the branch in question.
 		log.Printf("could not reconnect to the running branches: %v", err)
 	}
+	watching := make(chan struct{})
+	go func() {
+		defer close(watching)
+		jobs.Watch(background, watchEvery)
+	}()
+	defer func() { stop(); <-watching }()
 
 	srv := &http.Server{Addr: ":8080", Handler: s.Gateway, ReadHeaderTimeout: 10 * time.Second}
 	stopped := make(chan struct{})

@@ -22,12 +22,13 @@ type Job struct {
 	Action            string
 	Status            string
 	Problem           string // why it failed
+	Cause             string // why BranchBox did it on its own; empty for a click
 	Started, Finished time.Time
 }
 
 func scanJob(scan func(...any) error) (*Job, error) {
 	j, started, finished := &Job{}, int64(0), int64(0)
-	err := scan(&j.ID, &j.Env, &j.Action, &j.Status, &j.Problem, &started, &finished)
+	err := scan(&j.ID, &j.Env, &j.Action, &j.Status, &j.Problem, &j.Cause, &started, &finished)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -38,11 +39,12 @@ func scanJob(scan func(...any) error) (*Job, error) {
 	return j, err
 }
 
-const jobColumns = "id, env, action, status, problem, started, finished"
+const jobColumns = "id, env, action, status, problem, cause, started, finished"
 
 // StartJob records a running job and returns its ID.
-func (s *Store) StartJob(ctx context.Context, repo, env, action string) (int64, error) {
-	res, err := s.db.ExecContext(ctx, "INSERT INTO jobs (repo, env, action, status, started) VALUES (?, ?, ?, ?, ?)", repo, env, action, Running, time.Now().Unix())
+func (s *Store) StartJob(ctx context.Context, repo, env, action, cause string) (int64, error) {
+	res, err := s.db.ExecContext(ctx, "INSERT INTO jobs (repo, env, action, cause, status, started) VALUES (?, ?, ?, ?, ?, ?)",
+		repo, env, action, cause, Running, time.Now().Unix())
 	if err != nil {
 		return 0, err
 	}

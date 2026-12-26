@@ -19,7 +19,7 @@
 {{else if .Fetching}}<p class="empty" role="status">Downloading the repository…</p>
 {{else if .Fetched.IsZero}}<p class="empty">Nothing was downloaded yet.</p>
 {{else}}<p class="empty">This repository has no branches yet.</p>{{end}}</section>
-{{if not .Fetched.IsZero}}<p class="hint">Updated {{ago .Fetched}}</p>{{end}}
+{{if not .Fetched.IsZero}}<p class="hint">Updated {{ago .Fetched}}. BranchBox looks for pushes every minute and deploys them to the branches that are running.</p>{{end}}
 <h2>Settings</h2>
 <section class="card">{{if .Locked}}<p class="error">{{.Locked}}. Start BranchBox with the key you used before. If it is lost, remove this repository and connect it again.</p>{{else}}
 <p class="hint">Branches get them as their .env file. A branch that is deployed gets changes the next time you deploy it.</p>
