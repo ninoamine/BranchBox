@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGateway(t *testing.T) {
@@ -242,6 +243,35 @@ configs: {extra: {file: ./extra.txt}}
 			t.Fatal(err)
 		}
 		return out
+	}
+	term, err := s.Terminal(ctx, "e2e-main", "web", 100, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := term.Resize(90, 20); err != nil {
+		t.Error(err)
+	}
+	if _, err := term.WriteString("sleep 4321 & stty size; echo $((40+2))\n"); err != nil {
+		t.Error(err)
+	}
+	shown, buf := "", make([]byte, 1024)
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(shown, "20 90\r\n42") && time.Now().Before(deadline); {
+		n, err := term.Read(buf)
+		if shown += string(buf[:n]); err != nil {
+			break
+		}
+	}
+	if !strings.Contains(shown, "20 90\r\n42") {
+		t.Errorf("terminal shows %q", shown)
+	}
+	if got := in("ps"); !strings.Contains(got, "sleep 4321") {
+		t.Errorf("got %q", got)
+	}
+	_ = term.Close()
+	s.WaitTerminals()
+	time.Sleep(200 * time.Millisecond) // for the signal to arrive
+	if got := in("ps"); strings.Contains(got, "sleep 4321") {
+		t.Errorf("left running: %q", got)
 	}
 	if got := in("printenv", "GREETING", "PORT"); got != "hi there\nnone" { // not the server's own
 		t.Errorf("got %q", got)

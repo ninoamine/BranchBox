@@ -175,6 +175,9 @@ branch is used.
 - **Databases** keep their data when you deploy again or stop a branch. A new branch
   starts empty, or with a copy of the PostgreSQL data of a branch that is running.
   *Start over with new data* does this again later.
+- **Terminal:** on a branch's page you can open a shell in one of its services, for
+  example to run `psql`. Leaving the page ends it, with what was started from it. An
+  image that contains only its program has no shell.
 - **Files outside the repository:** a Compose file that mounts something from your
   home folder, such as `~/.kube`, gets an empty folder instead.
 - **Secrets:** the token and the settings are encrypted with `BRANCHBOX_SECRET_KEY`,

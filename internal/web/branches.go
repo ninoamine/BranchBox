@@ -25,6 +25,7 @@ const logLines = 300
 type Server interface {
 	Environments(ctx context.Context, gitDir string) ([]box.Environment, error)
 	Tail(ctx context.Context, name, service string, n int) (string, error)
+	Terminal(ctx context.Context, name, service string, cols, rows uint16) (*box.Terminal, error)
 }
 
 // deployed is an environment and how it compares to the repository.

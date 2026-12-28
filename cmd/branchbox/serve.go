@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -64,7 +65,9 @@ func serve(ctx context.Context) error {
 	}()
 	defer func() { stop(); <-watching }()
 
-	srv := &http.Server{Addr: ":8080", Handler: s.Gateway, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":8080", Handler: s.Gateway, ReadHeaderTimeout: 10 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return background }}
+	defer func() { stop(); s.WaitTerminals() }()
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)

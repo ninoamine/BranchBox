@@ -7,6 +7,7 @@
 {{if and .Env (not .Busy)}}<div class="actions">
 {{if .Latest}}<form method="post"><input type="hidden" name="b" value="{{.Name}}"><button name="action" value="deploy">{{if eq .Env.Status "stopped"}}Start{{else if .Env.Old}}Deploy latest commit{{else}}Deploy again{{end}}</button></form>{{end}}
 {{if .Env.Services}}<a class="btn quiet" href="/repos/{{.Repo}}/logs?b={{.Name}}">App logs</a>
+<a class="btn quiet" href="/repos/{{.Repo}}/terminal?b={{.Name}}">Terminal</a>
 <form method="post"><input type="hidden" name="b" value="{{.Name}}"><button class="light" name="action" value="stop">Stop</button></form>{{end}}</div>{{end}}</div>
 {{with $.Err}}<p class="error" role="alert">{{.}}</p>{{end}}
 {{if .Busy}}<form method="post" class="note bar"><span role="status">{{with index .Jobs 0}}{{if eq .Action "deploy"}}Deploying{{else if eq .Action "stop"}}Stopping{{else}}Deleting{{end}}{{end}}…</span>

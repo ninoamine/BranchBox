@@ -1,0 +1,12 @@
+{{define "content"}}{{with .Terminal}}<p class="crumb"><a href="/">Repositories</a> / <a href="/repos/{{.Repo}}">{{.Repo}}</a> / <a href="/repos/{{.Repo}}/branch?b={{.Name}}">{{.Name}}</a></p>
+<h1>Terminal</h1>
+{{with $.Err}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{if .Services}}<form class="bar" method="get"><input type="hidden" name="b" value="{{.Name}}">
+<label for="service">Service</label><select id="service" name="service">{{range .Services}}<option{{if eq . $.Terminal.Service}} selected{{end}}>{{.}}</option>{{end}}</select>
+<button class="light">{{if .Service}}Open again{{else}}Open a shell{{end}}</button></form>
+{{if .Service}}<link rel="stylesheet" href="/static/xterm/xterm.css">
+<p class="hint" id="note" role="status" data-wait="Connecting…">Connecting…</p>
+<div id="terminal" data-repo="{{.Repo}}" data-branch="{{.Name}}" data-service="{{.Service}}"></div>
+<script src="/static/xterm/xterm.js" defer></script><script src="/static/xterm/addon-fit.js" defer></script><script src="/static/terminal.js" defer></script>
+{{else}}<p class="hint">You get a shell in the service's container, where you can run its tools. In a PostgreSQL service, for example, type <code>psql -U</code> and the name of the database user. Changes to files are lost at the next deployment, but changes to a database stay.</p>{{end}}
+{{else}}<p class="card empty">This branch has no containers. Deploy it to open a terminal.</p>{{end}}{{end}}{{end}}
