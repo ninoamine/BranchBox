@@ -1,5 +1,5 @@
 // Package web is the server-rendered UI. It uses Go templates and one small
-// stylesheet, so there is no JavaScript build.
+// stylesheet, so there is no JavaScript build; xterm.js is included as published.
 package web
 
 import (
@@ -51,7 +51,7 @@ type userKey struct{}
 func (u *UI) Handler() http.Handler {
 	u.pages = map[string]*template.Template{}
 	funcs := template.FuncMap{"ago": ago, "took": took}
-	for _, p := range []string{"login", "setup", "home", "connect", "repo", "branch", "logs", "missing"} {
+	for _, p := range []string{"login", "setup", "home", "connect", "repo", "branch", "logs", "terminal", "missing"} {
 		u.pages[p] = template.Must(template.New("").Funcs(funcs).ParseFS(assets, "templates/base.html", "templates/"+p+".html"))
 	}
 	mux := http.NewServeMux()
@@ -71,7 +71,10 @@ func (u *UI) Handler() http.Handler {
 	mux.HandleFunc("POST /repos/{name}/remove", u.signedIn(u.removeRepo))
 	mux.HandleFunc("GET /repos/{name}/branch", u.signedIn(u.branchPage))
 	mux.HandleFunc("POST /repos/{name}/branch", u.signedIn(u.branchAction))
+	mux.HandleFunc("GET /repos/{name}/latest", u.signedIn(u.latestJob))
 	mux.HandleFunc("GET /repos/{name}/logs", u.signedIn(u.logsPage))
+	mux.HandleFunc("GET /repos/{name}/terminal", u.signedIn(u.terminalPage))
+	mux.HandleFunc("GET /repos/{name}/terminal/connect", u.signedIn(u.terminal))
 	mux.HandleFunc("GET /jobs/{id}/output", u.signedIn(u.jobOutput))
 	// Branches run on <name>.localhost, which browsers may treat as the same
 	// site. This refuses their form posts too, unlike a SameSite cookie.
@@ -87,17 +90,18 @@ func (u *UI) Handler() http.Handler {
 }
 
 type view struct {
-	User   string
-	Err    string
-	Name   string // the username typed before
-	Checks []box.Check
-	Repos  []*repos.Repo
-	Repo   *repoView
-	Input  repos.Input // typed into the connect form before
-	NoKey  bool        // secrets cannot be stored
-	Reload bool        // something is still going on
-	Branch *branchView
-	Logs   *logsView
+	User     string
+	Err      string
+	Name     string // the username typed before
+	Checks   []box.Check
+	Repos    []*repos.Repo
+	Repo     *repoView
+	Input    repos.Input // typed into the connect form before
+	NoKey    bool        // secrets cannot be stored
+	Reload   bool        // something is still going on
+	Branch   *branchView
+	Logs     *logsView
+	Terminal *terminalView
 }
 
 func (u *UI) render(w http.ResponseWriter, r *http.Request, status int, page string, v view) {

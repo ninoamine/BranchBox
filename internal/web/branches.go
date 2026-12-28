@@ -25,6 +25,7 @@ const logLines = 300
 type Server interface {
 	Environments(ctx context.Context, gitDir string) ([]box.Environment, error)
 	Tail(ctx context.Context, name, service string, n int) (string, error)
+	Terminal(ctx context.Context, name, service string, cols, rows uint16) (*box.Terminal, error)
 }
 
 // deployed is an environment and how it compares to the repository.
@@ -33,6 +34,7 @@ type deployed struct {
 	Busy bool
 	Old  bool // the branch has newer commits
 	Gone bool // the branch is no longer in the repository
+	Auto bool // pushes update it
 }
 
 func (u *UI) deployed(ctx context.Context, x *repos.Repo, branches []repos.Branch) ([]deployed, error) {
@@ -46,6 +48,9 @@ func (u *UI) deployed(ctx context.Context, x *repos.Repo, branches []repos.Branc
 		i := slices.IndexFunc(branches, func(b repos.Branch) bool { return b.Name == e.Branch })
 		d.Gone = i < 0
 		d.Old = i >= 0 && branches[i].Commit != e.Commit
+		if d.Auto, err = u.Store.AutoDeploy(ctx, e.Name); err != nil {
+			return nil, err
+		}
 		out = append(out, d)
 	}
 	return out, nil
@@ -158,6 +163,14 @@ func (u *UI) branchAction(w http.ResponseWriter, r *http.Request) {
 	switch q.Action {
 	case "cancel":
 		u.Jobs.Cancel(box.EnvName(v.Repo, v.Name))
+	case "auto":
+		if v.Env == nil {
+			break // deleted in the meantime
+		}
+		if err := u.Store.SetAutoDeploy(r.Context(), v.Env.Name, r.PostFormValue("on") != ""); err != nil {
+			fail(w, err)
+			return
+		}
 	case deploy.Stop, deploy.Delete, deploy.Deploy:
 		if q.Action == deploy.Deploy {
 			q.From, q.Fresh = r.PostFormValue("from"), r.PostFormValue("fresh") != ""
@@ -174,6 +187,12 @@ func (u *UI) branchAction(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			u.repoError(w, r, err)
 			return
+		}
+		if q.Action == deploy.Deploy && v.Env == nil {
+			if err := u.Store.SetAutoDeploy(r.Context(), box.EnvName(v.Repo, v.Name), r.PostFormValue("on") != ""); err != nil {
+				fail(w, err)
+				return
+			}
 		}
 	default:
 		http.Error(w, "unknown action", http.StatusBadRequest)
@@ -204,6 +223,20 @@ func (u *UI) logsPage(w http.ResponseWriter, r *http.Request) {
 		v.Text = deploy.Plain(text)
 	}
 	u.render(w, r, http.StatusOK, "logs", view{Err: problem, Logs: v})
+}
+
+// latestJob lets the branch page notice what BranchBox does on its own.
+func (u *UI) latestJob(w http.ResponseWriter, r *http.Request) {
+	jobs, err := u.Jobs.Jobs(r.Context(), box.EnvName(r.PathValue("name"), r.FormValue("b")))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if len(jobs) > 0 {
+		_, _ = fmt.Fprint(w, jobs[0].ID)
+	}
 }
 
 // jobOutput is what the script on the branch page asks for.

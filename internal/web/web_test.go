@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/coder/websocket"
+
 	"github.com/ninoamine/branchbox/internal/box"
 	"github.com/ninoamine/branchbox/internal/deploy"
 	"github.com/ninoamine/branchbox/internal/repos"
@@ -28,6 +30,9 @@ func (f *fakeServer) Stop(context.Context, string, io.Writer) error   { return n
 func (f *fakeServer) Delete(context.Context, string, io.Writer) error { return nil }
 func (f *fakeServer) Environments(context.Context, string) ([]box.Environment, error) {
 	return f.envs, nil
+}
+func (f *fakeServer) Terminal(context.Context, string, string, uint16, uint16) (*box.Terminal, error) {
+	return nil, box.ErrNoShell
 }
 func (f *fakeServer) Tail(_ context.Context, name, service string, _ int) (string, error) {
 	return "\x1b[1m<hello> from " + name + service, nil
@@ -127,6 +132,32 @@ func TestPages(t *testing.T) {
 	want("unknown branch", 200, "/repos/shop", "Settings")(read(b.Get(srv.URL + "/repos/shop/branch?b=none")))
 	want("logs", 200, "/repos/shop/logs", "\">&lt;hello&gt; from shop-feature-xweb")(read(b.Get(srv.URL + "/repos/shop/logs?service=web&b=feature%2Fx")))
 	want("logs of another service", 200, "/repos/shop/logs", "no container for that")(read(b.Get(srv.URL + "/repos/shop/logs?service=-f&b=feature%2Fx")))
+	want("turn on", 200, "/repos/shop/branch", "")(read(b.PostForm(branch, url.Values{"action": {"auto"}, "on": {"1"}})))
+	if on, err := db.AutoDeploy(t.Context(), "shop-feature-x"); err != nil || !on {
+		t.Errorf("got %v, %v", on, err)
+	}
+	want("terminal", 200, "/repos/shop/terminal", `data-service="web"`)(read(b.Get(srv.URL + "/repos/shop/terminal?service=web&b=feature%2Fx")))
+	want("terminal of another service", 200, "/repos/shop/terminal", "no container for that")(read(b.Get(srv.URL + "/repos/shop/terminal?service=db&b=feature%2Fx")))
+	connect := srv.URL + "/repos/shop/terminal/connect?service=web&b=feature%2Fx"
+	dial := func(c *http.Client, origin string) (string, error) {
+		conn, _, err := websocket.Dial(t.Context(), connect, &websocket.DialOptions{HTTPClient: c, HTTPHeader: http.Header{"Origin": {origin}}})
+		if err != nil {
+			return "", err
+		}
+		defer conn.CloseNow()
+		_, text, err := conn.Read(t.Context())
+		return string(text), err
+	}
+	if text, err := dial(b, srv.URL); err != nil || !strings.Contains(text, "no shell") {
+		t.Errorf("terminal: got %q, %v", text, err)
+	}
+	if _, err := dial(b, "http://shop-main.localhost:8090"); err == nil {
+		t.Error("the page of a branch opened a terminal")
+	}
+	if _, err := dial(client(), srv.URL); err == nil {
+		t.Error("a terminal opened without signing in")
+	}
+	want("latest", 200, "/repos/shop/latest", "1")(read(b.Get(srv.URL + "/repos/shop/latest?b=feature%2Fx")))
 	want("output", 200, "/jobs/1/output", "")(read(b.Get(srv.URL + "/jobs/1/output?from=0")))
 	want("no output", 404, "/jobs/9/output", "")(read(b.Get(srv.URL + "/jobs/9/output?from=0")))
 	want("remove in use", 409, "/repos/shop/remove", "Delete the deployed branches")(read(b.PostForm(srv.URL+"/repos/shop/remove", nil)))

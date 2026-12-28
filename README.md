@@ -147,8 +147,8 @@ branches.
 ## Web version
 
 BranchBox runs in a container: you connect repositories and deploy their branches
-from the page, into the same Docker. What comes next is that it watches for pushes;
-for now, you click to deploy new commits.
+from the page, into the same Docker. You choose which branches
+update themselves when you push.
 
 In a clone of this repository, create a key once, then start BranchBox:
 
@@ -167,9 +167,17 @@ branch is used.
   for only that repository, with the permission *Contents: Read-only*.
 - **Settings** are what you have in the `.env` file on your machine. A branch gets
   them each time you deploy it.
+- **Pushes:** BranchBox looks for them every minute. For each branch you choose, when
+  you deploy it or later on its page, whether new commits are deployed automatically.
+  It is off at first. The data is kept, so new migrations run on it. A branch that you
+  stopped waits for your click. When a branch with automatic deployment is deleted from
+  the repository, it is stopped, and its data stays until you delete it.
 - **Databases** keep their data when you deploy again or stop a branch. A new branch
   starts empty, or with a copy of the PostgreSQL data of a branch that is running.
   *Start over with new data* does this again later.
+- **Terminal:** on a branch's page you can open a shell in one of its services, for
+  example to run `psql`. Leaving the page ends it, with what was started from it. An
+  image that contains only its program has no shell.
 - **Files outside the repository:** a Compose file that mounts something from your
   home folder, such as `~/.kube`, gets an empty folder instead.
 - **Secrets:** the token and the settings are encrypted with `BRANCHBOX_SECRET_KEY`,

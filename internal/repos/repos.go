@@ -39,7 +39,7 @@ type Repo struct {
 	HasToken  bool
 	Fetched   time.Time // zero before the first success
 	Problem   string    // why the last fetch failed
-	Fetching  bool
+	Fetching  bool      // because of a click, or for the first time
 }
 
 // Service is safe for concurrent use.
@@ -50,14 +50,20 @@ type Service struct {
 	dir   string
 
 	mu   sync.Mutex
-	busy map[string]chan struct{} // being fetched; closed at the end
+	busy map[string]*fetching
 	wg   sync.WaitGroup
+}
+
+// fetching is a fetch that is running.
+type fetching struct {
+	done  chan struct{} // closed at the end
+	quiet bool          // nobody is waiting for it
 }
 
 // New keeps the copies in dir. A nil key works for public repositories without
 // settings. Fetches stop when ctx ends.
 func New(ctx context.Context, s *store.Store, key *secret.Box, dir string) (*Service, error) {
-	return &Service{ctx: ctx, store: s, key: key, dir: dir, busy: map[string]chan struct{}{}}, os.MkdirAll(dir, 0o700)
+	return &Service{ctx: ctx, store: s, key: key, dir: dir, busy: map[string]*fetching{}}, os.MkdirAll(dir, 0o700)
 }
 
 // Wait returns once no fetch is running.
@@ -72,7 +78,9 @@ func (s *Service) Path(name string) string { return filepath.Join(s.dir, name+".
 func (s *Service) view(r *store.Repo) *Repo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return &Repo{Name: r.Name, URL: r.URL, HasToken: r.Token != nil, Fetched: r.Fetched, Problem: r.Problem, Fetching: s.busy[r.Name] != nil}
+	f := s.busy[r.Name]
+	return &Repo{Name: r.Name, URL: r.URL, HasToken: r.Token != nil, Fetched: r.Fetched, Problem: r.Problem,
+		Fetching: f != nil && (!f.quiet || r.Fetched.IsZero() && r.Problem == "")}
 }
 
 // List returns every repository by name.
@@ -274,22 +282,13 @@ func (s *Service) Remove(ctx context.Context, name string) error {
 	return os.RemoveAll(s.Path(name))
 }
 
-// FetchAll starts a fetch of every repository.
-func (s *Service) FetchAll(ctx context.Context) error {
-	rs, err := s.store.Repos(ctx)
-	for _, r := range rs {
-		s.Fetch(r.Name)
-	}
-	return err
-}
-
 // Fetch updates the copy in the background, unless that is happening already.
-func (s *Service) Fetch(name string) { s.start(name) }
+func (s *Service) Fetch(name string) { s.start(name, false) }
 
 // Update fetches and waits for the outcome, which is the problem if it failed.
 func (s *Service) Update(ctx context.Context, name string) error {
 	select {
-	case <-s.start(name):
+	case <-s.start(name, true):
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -301,18 +300,19 @@ func (s *Service) Update(ctx context.Context, name string) error {
 }
 
 // start returns a channel that is closed when the fetch ends.
-func (s *Service) start(name string) <-chan struct{} {
+func (s *Service) start(name string, quiet bool) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.busy[name] != nil {
-		return s.busy[name]
+	if f := s.busy[name]; f != nil {
+		f.quiet = f.quiet && quiet
+		return f.done
 	}
 	done := make(chan struct{})
 	if s.ctx.Err() != nil {
 		close(done)
 		return done
 	}
-	s.busy[name] = done
+	s.busy[name] = &fetching{done, quiet}
 	s.wg.Go(func() {
 		err := s.fetch(name)
 		s.mu.Lock()

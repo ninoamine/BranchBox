@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // serverPrefix keeps the server's containers apart from those of the command
@@ -34,6 +35,8 @@ type Server struct {
 	*Manager
 	Gateway *Gateway
 	image   string // its own
+
+	terminals sync.WaitGroup
 }
 
 // NewServer finds out how the container it runs in is set up. BRANCHBOX_HOME
@@ -76,7 +79,7 @@ func NewServer(ctx context.Context, log io.Writer, ui http.Handler) (*Server, er
 	}
 	m.proxy, m.prefix = self.ID, serverPrefix
 	m.gateway = newGateway(ui, m.port)
-	return &Server{m, m.gateway, self.Image}, nil
+	return &Server{Manager: m, Gateway: m.gateway, image: self.Image}, nil
 }
 
 // Home is the folder that BranchBox keeps its data in.
