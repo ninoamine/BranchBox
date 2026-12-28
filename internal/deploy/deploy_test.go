@@ -157,10 +157,16 @@ func TestJobs(t *testing.T) {
 	if jobs, _ := s.Jobs(ctx, env); len(jobs) != keepJobs || files() != before+keepJobs-2 {
 		t.Errorf("kept %d jobs and %d files", len(jobs), files())
 	}
+	if err := db.SetAutoDeploy(ctx, env, true); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Start(ctx, Request{Repo: "shop", Branch: "feature/x", Action: Delete}); err != nil {
 		t.Fatal(err)
 	}
 	s.Wait()
+	if on, err := db.AutoDeploy(ctx, env); err != nil || on {
+		t.Errorf("a new branch of that name would be updated by pushes: %v, %v", on, err)
+	}
 	if jobs, _ := s.Jobs(ctx, env); len(jobs) != 0 {
 		t.Errorf("kept %v", jobs)
 	}

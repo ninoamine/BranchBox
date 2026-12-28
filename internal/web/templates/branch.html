@@ -2,7 +2,7 @@
 {{define "content"}}{{with .Branch}}<p class="crumb"><a href="/">Repositories</a> / <a href="/repos/{{.Repo}}">{{.Repo}}</a></p>
 <div class="title"><div><h1>{{.Name}}</h1>
 {{with .Env}}<p>{{template "status" .}}{{if and (eq .Status "running") (not .Busy)}} <a href="{{.URL}}" target="_blank" rel="noreferrer">{{.URL}}</a>{{end}}</p>
-<p class="hint">Deployed commit <code>{{printf "%.7s" .Commit}}</code>{{if .Old}}. The branch has newer commits.{{else if .Gone}}. The branch is no longer in the repository.{{end}}{{if and (not .Gone) (eq .Status "running")}}{{if not .Old}}.{{end}} New commits are deployed when you push them.{{end}}</p>
+<p class="hint">Deployed commit <code>{{printf "%.7s" .Commit}}</code>{{if .Old}}. The branch has newer commits.{{else if .Gone}}. The branch is no longer in the repository.{{end}}</p>
 {{else}}<p class="hint">Not deployed</p>{{end}}</div>
 {{if and .Env (not .Busy)}}<div class="actions">
 {{if .Latest}}<form method="post"><input type="hidden" name="b" value="{{.Name}}"><button name="action" value="deploy">{{if eq .Env.Status "stopped"}}Start{{else if .Env.Old}}Deploy latest commit{{else}}Deploy again{{end}}</button></form>{{end}}
@@ -16,7 +16,11 @@
 <label for="from">Start with</label>
 <select id="from" name="from" aria-describedby="fh"><option value="">Empty databases</option>{{template "sources" .Sources}}</select>
 <p class="hint" id="fh">{{if .Sources}}A copy is made of PostgreSQL. The other branch is only read. Then the migrations of this branch run on it.{{else}}Once another branch is running, you can start with a copy of its data.{{end}}</p>
+<label class="tick"><input type="checkbox" name="on" value="1"> Deploy new commits automatically when they are pushed</label>
 <button name="action" value="deploy">Deploy</button></form></section>{{end}}
+{{if and .Env (not .Busy) (not .Env.Gone)}}<form method="post" class="card bar"><input type="hidden" name="b" value="{{.Name}}">
+<span>{{if .Env.Auto}}<b>Automatic deployment is on.</b> {{if eq .Env.Status "stopped"}}Pushes wait until you start this branch.{{else}}New commits are deployed within about a minute of a push.{{end}}{{else}}<b>Automatic deployment is off.</b> New commits wait for your click.{{end}}</span>
+{{if not .Env.Auto}}<input type="hidden" name="on" value="1">{{end}}<button class="light" name="action" value="auto">{{if .Env.Auto}}Turn off{{else}}Turn on{{end}}</button></form>{{end}}
 {{with .Shown}}<h2>{{if eq .Action "deploy"}}Deployment{{else if eq .Action "stop"}}Stop{{else}}Removal{{end}}{{template "cause" .}}, {{ago .Started}} {{template "outcome" .}}</h2>
 {{with .Problem}}<p class="error pre" role="alert">{{.}}</p>{{end}}
 {{with $.Branch.Output}}<pre class="log" tabindex="0" aria-label="Output" data-job="{{$.Branch.Shown.ID}}" data-next="{{.Next}}"{{if not .Done}} data-running="1"{{end}}>{{.Text}}</pre>{{end}}{{end}}

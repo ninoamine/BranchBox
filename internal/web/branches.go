@@ -33,6 +33,7 @@ type deployed struct {
 	Busy bool
 	Old  bool // the branch has newer commits
 	Gone bool // the branch is no longer in the repository
+	Auto bool // pushes update it
 }
 
 func (u *UI) deployed(ctx context.Context, x *repos.Repo, branches []repos.Branch) ([]deployed, error) {
@@ -46,6 +47,9 @@ func (u *UI) deployed(ctx context.Context, x *repos.Repo, branches []repos.Branc
 		i := slices.IndexFunc(branches, func(b repos.Branch) bool { return b.Name == e.Branch })
 		d.Gone = i < 0
 		d.Old = i >= 0 && branches[i].Commit != e.Commit
+		if d.Auto, err = u.Store.AutoDeploy(ctx, e.Name); err != nil {
+			return nil, err
+		}
 		out = append(out, d)
 	}
 	return out, nil
@@ -158,6 +162,14 @@ func (u *UI) branchAction(w http.ResponseWriter, r *http.Request) {
 	switch q.Action {
 	case "cancel":
 		u.Jobs.Cancel(box.EnvName(v.Repo, v.Name))
+	case "auto":
+		if v.Env == nil {
+			break // deleted in the meantime
+		}
+		if err := u.Store.SetAutoDeploy(r.Context(), v.Env.Name, r.PostFormValue("on") != ""); err != nil {
+			fail(w, err)
+			return
+		}
 	case deploy.Stop, deploy.Delete, deploy.Deploy:
 		if q.Action == deploy.Deploy {
 			q.From, q.Fresh = r.PostFormValue("from"), r.PostFormValue("fresh") != ""
@@ -174,6 +186,12 @@ func (u *UI) branchAction(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			u.repoError(w, r, err)
 			return
+		}
+		if q.Action == deploy.Deploy && v.Env == nil {
+			if err := u.Store.SetAutoDeploy(r.Context(), box.EnvName(v.Repo, v.Name), r.PostFormValue("on") != ""); err != nil {
+				fail(w, err)
+				return
+			}
 		}
 	default:
 		http.Error(w, "unknown action", http.StatusBadRequest)

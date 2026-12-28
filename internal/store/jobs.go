@@ -97,3 +97,21 @@ func (s *Store) jobs(ctx context.Context, column, value string) ([]*Job, error) 
 func (s *Store) DeleteJob(ctx context.Context, id int64) error {
 	return s.one(ErrNotFound, ctx, "DELETE FROM jobs WHERE id = ?", id)
 }
+
+// SetAutoDeploy chooses whether pushes update an environment.
+func (s *Store) SetAutoDeploy(ctx context.Context, env string, on bool) error {
+	query := "DELETE FROM auto_deploy WHERE env = ?"
+	if on {
+		query = "INSERT INTO auto_deploy (env) VALUES (?) ON CONFLICT DO NOTHING"
+	}
+	_, err := s.db.ExecContext(ctx, query, env)
+	return err
+}
+
+// AutoDeploy reports whether pushes update an environment. They do not unless
+// the user chose it.
+func (s *Store) AutoDeploy(ctx context.Context, env string) (bool, error) {
+	var on bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM auto_deploy WHERE env = ?)", env).Scan(&on)
+	return on, err
+}

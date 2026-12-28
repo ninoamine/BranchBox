@@ -93,6 +93,10 @@ func TestFollow(t *testing.T) {
 	push("other")
 	expect("another branch", started(running), "")
 	push("main")
+	expect("a push to a branch that was not chosen", started(running), "")
+	if err := db.SetAutoDeploy(ctx, "shop-main", true); err != nil {
+		t.Fatal(err)
+	}
 	expect("a push", started(running), "deploy push")
 	expect("the same push again", started(running), "")
 	push("main")

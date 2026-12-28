@@ -50,6 +50,9 @@ var migrations = []string{
 	);
 	CREATE INDEX jobs_env ON jobs (env, id);`,
 	`ALTER TABLE jobs ADD COLUMN cause TEXT NOT NULL DEFAULT '';`,
+	`CREATE TABLE auto_deploy (
+		env TEXT PRIMARY KEY -- an environment that pushes update
+	);`,
 }
 
 // Store is safe for concurrent use.

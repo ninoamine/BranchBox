@@ -52,8 +52,8 @@ func (s *Service) Watch(ctx context.Context, every time.Duration) {
 	}
 }
 
-// follow fetches a repository, then deploys the new commits of its deployed
-// branches and stops those that were deleted.
+// follow fetches a repository. Of the deployed branches that the user chose for
+// it, it then deploys new commits, and stops those that were deleted.
 func (s *Service) follow(ctx context.Context, repo string, seen *attempts) error {
 	if err := s.repos.Update(ctx, repo); err != nil {
 		if errors.As(err, new(repos.Invalid)) || errors.Is(err, store.ErrNotFound) {
@@ -76,6 +76,11 @@ func (s *Service) follow(ctx context.Context, repo string, seen *attempts) error
 	for _, e := range envs {
 		if s.Busy(e.Name) {
 			continue // looked at again next time
+		}
+		if auto, err := s.store.AutoDeploy(ctx, e.Name); err != nil {
+			return err
+		} else if !auto {
+			continue
 		}
 		q := Request{Repo: repo, Branch: e.Branch, Action: Deploy, Cause: Pushed}
 		commit := ""
