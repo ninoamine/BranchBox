@@ -71,6 +71,7 @@ func (u *UI) Handler() http.Handler {
 	mux.HandleFunc("POST /repos/{name}/remove", u.signedIn(u.removeRepo))
 	mux.HandleFunc("GET /repos/{name}/branch", u.signedIn(u.branchPage))
 	mux.HandleFunc("POST /repos/{name}/branch", u.signedIn(u.branchAction))
+	mux.HandleFunc("GET /repos/{name}/dump", u.signedIn(u.dump))
 	mux.HandleFunc("GET /repos/{name}/latest", u.signedIn(u.latestJob))
 	mux.HandleFunc("GET /repos/{name}/logs", u.signedIn(u.logsPage))
 	mux.HandleFunc("GET /repos/{name}/terminal", u.signedIn(u.terminalPage))
@@ -84,7 +85,9 @@ func (u *UI) Handler() http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<18)
+		if !isUpload(r) {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<18)
+		}
 		guarded.ServeHTTP(w, r)
 	})
 }
