@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,6 +26,7 @@ const logLines = 300
 type Server interface {
 	Environments(ctx context.Context, gitDir string) ([]box.Environment, error)
 	Tail(ctx context.Context, name, service string, n int) (string, error)
+	Dump(ctx context.Context, name string, w io.Writer) error
 	Terminal(ctx context.Context, name, service string, cols, rows uint16) (*box.Terminal, error)
 }
 
@@ -154,9 +156,23 @@ func (u *UI) showBranch(w http.ResponseWriter, r *http.Request, status int, prob
 }
 
 func (u *UI) branchAction(w http.ResponseWriter, r *http.Request) {
+	data, invalid := "", repos.Invalid{}
+	if isUpload(r) {
+		var err error
+		if data, err = u.readUpload(r); err != nil && !errors.As(err, &invalid) {
+			log.Printf("upload: %v", err)
+			invalid.Msg = "The file could not be saved. The upload was interrupted, or the disk is full."
+		}
+	}
+	// Until a job takes the file over, it is deleted when this ends.
+	defer func() { u.Jobs.DropDump(data) }()
 	v, err := u.loadBranch(r)
 	if err != nil {
 		u.branchError(w, r, err)
+		return
+	}
+	if invalid.Msg != "" {
+		u.showBranch(w, r, http.StatusUnprocessableEntity, invalid.Msg)
 		return
 	}
 	q := deploy.Request{Repo: v.Repo, Branch: v.Name, Action: r.PostFormValue("action")}
@@ -174,6 +190,13 @@ func (u *UI) branchAction(w http.ResponseWriter, r *http.Request) {
 	case deploy.Stop, deploy.Delete, deploy.Deploy:
 		if q.Action == deploy.Deploy {
 			q.From, q.Fresh = r.PostFormValue("from"), r.PostFormValue("fresh") != ""
+			if q.From == fromFile {
+				if q.From, q.Data = "", data; data == "" {
+					u.showBranch(w, r, http.StatusUnprocessableEntity, "Choose the dump file to start with.")
+					return
+				}
+				data = ""
+			}
 			if v.Latest == nil {
 				u.showBranch(w, r, http.StatusConflict, "This branch is no longer in the repository, so it cannot be deployed again.")
 				return

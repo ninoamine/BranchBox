@@ -294,7 +294,7 @@ func (m *Manager) start(ctx context.Context, s *state, cfg *Config, src string) 
 	if cfg.Seed != nil && !s.Ready && s.Data == "" {
 		m.logf("Seeding")
 		if err := m.seed(ctx, s, cfg.Seed, src); err != nil {
-			return fmt.Errorf("the seed failed; after fixing it, %s: %w", m.advice("start again with --fresh", "start over with new data"), err)
+			return fmt.Errorf("the seed failed; after fixing it, %s: %w", m.advice("start again with --fresh", "redeploy with other data"), err)
 		}
 	}
 	return nil

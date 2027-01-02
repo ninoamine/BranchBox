@@ -36,3 +36,20 @@ if (!out?.dataset.running) {
     }
   }, 5000);
 }
+
+// A large dump takes a while to arrive.
+for (const form of document.querySelectorAll('form[enctype="multipart/form-data"]')) {
+  const file = form.elements.dump;
+  const from = form.elements.from;
+  const check = () => (file.required = from.value === "@file");
+  from.addEventListener("change", check);
+  check();
+  form.addEventListener("submit", (e) => {
+    if (!file.files.length) return;
+    // Once the form is on its way, because a disabled button is left out of it.
+    setTimeout(() => {
+      e.submitter.disabled = true;
+      e.submitter.textContent = "Uploading…";
+    });
+  });
+}

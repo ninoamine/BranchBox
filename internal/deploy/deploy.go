@@ -3,6 +3,7 @@
 package deploy
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -47,7 +48,7 @@ type Service struct {
 	store  *store.Store
 	repos  *repos.Service
 	engine Engine
-	dir    string // of the output
+	dir    string // of the output, and of dumps that wait for their job
 	slots  chan struct{}
 
 	mu      sync.Mutex
@@ -57,7 +58,9 @@ type Service struct {
 
 // New keeps the output of the jobs in dir. Jobs are cancelled when ctx ends.
 func New(ctx context.Context, s *store.Store, r *repos.Service, e Engine, dir string) (*Service, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	uploads := filepath.Join(dir, "uploads")
+	// Whatever is left there belonged to a job that was interrupted.
+	if err := errors.Join(os.RemoveAll(uploads), os.MkdirAll(uploads, 0o700)); err != nil {
 		return nil, err
 	}
 	return &Service{ctx: ctx, store: s, repos: r, engine: e, dir: dir, slots: make(chan struct{}, atOnce),
@@ -74,11 +77,56 @@ type Request struct {
 	// replace the databases that the branch has.
 	From  string
 	Fresh bool
+	Data  string // or a dump from SaveDump, which is deleted after the job
 	Cause string // see store.Job
 }
 
-// Start begins a job in the background.
-func (s *Service) Start(ctx context.Context, q Request) error {
+// SaveDump keeps an uploaded PostgreSQL dump for a Request. The branch remembers
+// its data by the name of the file.
+func (s *Service) SaveDump(name string, r io.Reader) (path string, err error) {
+	name = filepath.Base(control.ReplaceAllString(name, ""))
+	if len(name) > 200 || name == "." || name == ".." || name == "/" {
+		name = "my.dump"
+	}
+	in := bufio.NewReader(r)
+	if err := box.CheckDump(in, name); err != nil {
+		return "", repos.Invalid{Msg: err.Error()}
+	}
+	dir, err := os.MkdirTemp(filepath.Join(s.dir, "uploads"), "")
+	if err != nil {
+		return "", err
+	}
+	path = filepath.Join(dir, name)
+	defer func() {
+		if err != nil {
+			s.DropDump(path)
+		}
+	}()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(f, in)
+	return path, errors.Join(err, f.Close())
+}
+
+// DropDump deletes a dump from SaveDump that no job will use.
+func (s *Service) DropDump(path string) {
+	if path == "" {
+		return
+	}
+	if err := os.RemoveAll(filepath.Dir(path)); err != nil {
+		log.Printf("remove an uploaded dump: %v", err)
+	}
+}
+
+// Start begins a job in the background, and takes over the dump of the request.
+func (s *Service) Start(ctx context.Context, q Request) (err error) {
+	defer func() {
+		if err != nil {
+			s.DropDump(q.Data)
+		}
+	}()
 	if _, err := s.repos.Get(ctx, q.Repo); err != nil {
 		return err
 	}
@@ -104,6 +152,7 @@ func (s *Service) Start(ctx context.Context, q Request) error {
 	s.wg.Go(func() {
 		defer cancel()
 		err := s.run(job, env, q, out)
+		s.DropDump(q.Data)
 		s.finish(job, env, id, q.Action, err, out)
 		s.mu.Lock()
 		delete(s.running, env)
@@ -144,7 +193,7 @@ func (s *Service) run(ctx context.Context, env string, q Request, out io.Writer)
 		return err
 	}
 	return s.engine.Deploy(ctx, box.Deployment{Repo: q.Repo, GitDir: s.repos.Path(q.Repo), Branch: q.Branch,
-		Env: settings, From: q.From, Fresh: q.Fresh}, out)
+		Env: settings, From: q.From, Data: q.Data, Fresh: q.Fresh}, out)
 }
 
 // finish records the outcome, also when BranchBox itself is stopping.

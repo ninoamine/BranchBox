@@ -29,13 +29,22 @@ func (m *Manager) copyDump(s *state, file string) (string, error) {
 	}
 	defer f.Close()
 	in := bufio.NewReader(f)
-	if head, _ := in.Peek(len(dumpMagic)); string(head) != dumpMagic {
-		return "", fmt.Errorf("%s is not a PostgreSQL dump in the custom format; create one with: pg_dump -Fc <database> > my.dump", file)
+	if err := CheckDump(in, file); err != nil {
+		return "", err
 	}
 	return m.tempDump(s, func(w io.Writer) error {
 		_, err := io.Copy(w, in)
 		return err
 	})
+}
+
+// CheckDump looks at the start of a file, which is named in the error, to tell
+// whether it is a dump that can be restored.
+func CheckDump(in *bufio.Reader, file string) error {
+	if head, _ := in.Peek(len(dumpMagic)); string(head) != dumpMagic {
+		return fmt.Errorf("%s is not a PostgreSQL dump in the custom format; create one with: pg_dump -Fc <database> > my.dump", file)
+	}
+	return nil
 }
 
 func (m *Manager) tempDump(s *state, write func(io.Writer) error) (string, error) {
@@ -65,30 +74,42 @@ func (m *Manager) dumpBranch(ctx context.Context, s *state, r *repo, from string
 	if src.GitDir != r.gitDir {
 		return "", fmt.Errorf("%s belongs to another repository: %s", from, filepath.Dir(src.GitDir))
 	}
-	if src.Empty {
-		return "", fmt.Errorf("the databases of %s are not set up yet; %s", from, m.advice("run this first: branchbox up "+from, "deploy it first"))
-	}
-	cfg, err := r.config(ctx, filepath.Join(m.dir(src.Name), "src"))
+	db, err := m.postgres(ctx, src, r, from)
 	if err != nil {
 		return "", err
 	}
+	m.logf("Copying %s of %s", db.Service, from)
+	return m.tempDump(s, func(w io.Writer) error { return dump(ctx, db, from, w) })
+}
+
+// postgres finds the running PostgreSQL of an environment to copy it; from is
+// what the user calls the environment.
+func (m *Manager) postgres(ctx context.Context, src *state, r *repo, from string) (*container, error) {
+	if src.Empty {
+		return nil, fmt.Errorf("the databases of %s are not set up yet; %s", from, m.advice("run this first: branchbox up "+from, "deploy it first"))
+	}
+	cfg, err := r.config(ctx, filepath.Join(m.dir(src.Name), "src"))
+	if err != nil {
+		return nil, err
+	}
 	db, err := findPostgres(ctx, src, cfg)
 	if stopped := (stoppedError{}); errors.As(err, &stopped) {
-		return "", fmt.Errorf("%s of %s is not running; %s", stopped.service, from, m.advice("start it with: branchbox up "+from, "deploy it first"))
+		return nil, fmt.Errorf("%s of %s is not running; %s", stopped.service, from, m.advice("start it with: branchbox up "+from, "deploy it first"))
 	}
 	if err != nil {
-		return "", fmt.Errorf("%s cannot be copied: %w", from, err)
+		return nil, fmt.Errorf("%s cannot be copied: %w", from, err)
 	}
-	m.logf("Copying %s of %s", db.Service, from)
-	return m.tempDump(s, func(w io.Writer) error {
-		if err := stream(ctx, nil, w, "", "docker", "exec", db.ID, "sh", "-c", pgDump); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return fmt.Errorf("could not copy %s of %s: %w", db.Service, from, err)
+	return db, nil
+}
+
+func dump(ctx context.Context, db *container, from string, w io.Writer) error {
+	if err := stream(ctx, nil, w, "", "docker", "exec", db.ID, "sh", "-c", pgDump); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		return nil
-	})
+		return fmt.Errorf("could not copy %s of %s: %w", db.Service, from, err)
+	}
+	return nil
 }
 
 // stoppedError reports a database without a running container.
@@ -173,7 +194,7 @@ func (m *Manager) fill(ctx context.Context, s *state, cfg *Config) error {
 			return ctx.Err()
 		}
 		return fmt.Errorf("could not load %s into %s: %w\n%s", s.Data, service, err,
-			m.advice("Try another dump: branchbox up "+s.Branch+" --data <file>", "Start over with other data."))
+			m.advice("Try another dump: branchbox up "+s.Branch+" --data <file>", "Redeploy with other data."))
 	}
 	return nil
 }

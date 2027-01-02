@@ -173,8 +173,11 @@ branch is used.
   stopped waits for your click. When a branch with automatic deployment is deleted from
   the repository, it is stopped, and its data stays until you delete it.
 - **Databases** keep their data when you deploy again or stop a branch. A new branch
-  starts empty, or with a copy of the PostgreSQL data of a branch that is running.
-  *Start over with new data* does this again later.
+  starts empty, with a copy of the PostgreSQL data of a branch that is running, or
+  with a dump file that you upload (`pg_dump -Fc my_database > my.dump`). *Redeploy
+  with other data* replaces the data of a deployed branch in the same ways. *Download
+  data* gives you the PostgreSQL database of a running branch as such a file. Dumps are
+  not encrypted.
 - **Terminal:** on a branch's page you can open a shell in one of its services, for
   example to run `psql`. Leaving the page ends it, with what was started from it. An
   image that contains only its program has no shell.

@@ -259,6 +259,7 @@ type Deployment struct {
 	Branch string
 	Env    string // the text of the .env file
 	From   string // the environment whose PostgreSQL is copied into new databases
+	Data   string // or a PostgreSQL dump file for them
 	Fresh  bool   // replace the databases
 }
 
@@ -273,7 +274,7 @@ func (s *Server) with(w io.Writer) *Manager {
 // it reports its progress to w.
 func (s *Server) Deploy(ctx context.Context, d Deployment, w io.Writer) error {
 	r := &repo{name: d.Repo, root: d.GitDir, gitDir: d.GitDir, bare: true, env: d.Env}
-	return s.with(w).up(ctx, r, d.Branch, UpOptions{From: d.From, Fresh: d.Fresh})
+	return s.with(w).up(ctx, r, d.Branch, UpOptions{From: d.From, Data: d.Data, Fresh: d.Fresh})
 }
 
 // Stop removes the containers and keeps the databases.
@@ -286,6 +287,20 @@ func (s *Server) Stop(ctx context.Context, name string, w io.Writer) error {
 // Delete removes the environment and its databases.
 func (s *Server) Delete(ctx context.Context, name string, w io.Writer) error {
 	return s.with(w).Delete(ctx, name)
+}
+
+// Dump writes the PostgreSQL database of a running environment to w, in the
+// format that Deploy takes as Data.
+func (s *Server) Dump(ctx context.Context, name string, w io.Writer) error {
+	x, err := s.lookup(name)
+	if err != nil {
+		return err
+	}
+	db, err := s.postgres(ctx, x, &repo{root: x.GitDir, gitDir: x.GitDir, bare: true}, x.Branch)
+	if err != nil {
+		return err
+	}
+	return dump(ctx, db, x.Branch, w)
 }
 
 // Tail returns the last lines that the services of an environment printed.

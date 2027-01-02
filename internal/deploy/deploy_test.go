@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -144,7 +143,7 @@ func TestJobs(t *testing.T) {
 
 	// Only the last jobs are kept, and none of a deleted branch.
 	files := func() int {
-		list, _ := os.ReadDir(filepath.Join(dir, "jobs"))
+		list, _ := filepath.Glob(filepath.Join(dir, "jobs", "*.log"))
 		return len(list)
 	}
 	before := files()

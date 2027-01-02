@@ -55,3 +55,5 @@ h2 .pill{vertical-align:2px;margin-left:.3rem}
 details.remove+details.remove{margin-top:.8rem}
 @media(max-width:40rem){tr>th:first-child{min-width:7rem}}
 #terminal{height:32rem;max-height:70vh;background:#0f1523;border-radius:10px;padding:.7rem;overflow:hidden}
+.file{display:none}form:has(option[value="@file"]:checked) .file{display:block}
+.data{padding:1rem 1.2rem}.data summary{color:inherit}.data[open] summary{margin-bottom:1rem}

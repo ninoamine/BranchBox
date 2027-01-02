@@ -2,14 +2,19 @@ package web
 
 import (
 	"context"
+	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -20,9 +25,22 @@ import (
 	"github.com/ninoamine/branchbox/internal/store"
 )
 
-type fakeServer struct{ envs []box.Environment }
+type fakeServer struct {
+	envs     []box.Environment
+	deployed box.Deployment
+	data     string // what the dump held
+}
 
+func (f *fakeServer) Dump(_ context.Context, name string, w io.Writer) error {
+	if name != "shop-main" {
+		return errors.New("db is not running")
+	}
+	_, err := io.WriteString(w, "PGDMP of "+name)
+	return err
+}
 func (f *fakeServer) Deploy(_ context.Context, d box.Deployment, w io.Writer) error {
+	raw, _ := os.ReadFile(d.Data)
+	f.deployed, f.data = d, string(raw)
 	_, _ = io.WriteString(w, "<building> with "+d.Env)
 	return nil
 }
@@ -175,4 +193,106 @@ func TestPages(t *testing.T) {
 	want("still signed in", 200, "/", "Repositories")(read(b.Get(srv.URL + "/")))
 	want("sign out", 200, "/login", "Sign in")(read(b.PostForm(srv.URL+"/logout", nil)))
 	want("after signing out", 200, "/login", "Sign in")(read(b.Get(srv.URL + "/")))
+}
+
+func TestDumps(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	db, err := store.Open(ctx, filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Its address does not answer, so what is there already is used.
+	connected, err := repos.New(ctx, db, nil, filepath.Join(dir, "repos"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddRepo(ctx, &store.Repo{Name: "shop", URL: "http://127.0.0.1:1/shop"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetFetched(ctx, "shop", time.Now(), ""); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		args = append([]string{"-C", connected.Path("shop"), "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)
+		out, err := exec.Command("git", args...).Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if err := os.Mkdir(connected.Path("shop"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q", "--bare")
+	git("update-ref", "refs/heads/new", git("commit-tree", "-m", "first", git("mktree")))
+	engine := &fakeServer{envs: []box.Environment{{Name: "shop-main", Branch: "main", Status: "running"}, {Name: "shop-off", Branch: "off", Status: "running"}}}
+	jobs, err := deploy.New(ctx, db, connected, engine, filepath.Join(dir, "jobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui := &UI{Store: db, Repos: connected, Jobs: jobs, Server: engine, Checks: func(context.Context) []box.Check { return nil }}
+	srv := httptest.NewServer(ui.Handler())
+	defer srv.Close()
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	page := srv.URL + "/repos/shop/branch?b=new"
+	send := func(from, name, content string) (int, string) {
+		t.Helper()
+		var body strings.Builder
+		form := multipart.NewWriter(&body)
+		_ = form.WriteField("b", "new")
+		_ = form.WriteField("from", from)
+		w, _ := form.CreateFormFile("dump", name)
+		_, _ = io.WriteString(w, content)
+		_ = form.WriteField("action", "deploy") // the button comes last
+		_ = form.Close()
+		res, err := c.Post(page, form.FormDataContentType(), strings.NewReader(body.String()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		jobs.Wait()
+		if left, _ := os.ReadDir(filepath.Join(dir, "jobs", "uploads")); len(left) > 0 {
+			t.Errorf("%s: the upload was kept: %v", name, left)
+		}
+		return res.StatusCode, string(raw)
+	}
+	big := "PGDMP" + strings.Repeat("x", 1<<20)
+	if _, body := send("@file", "a.dump", big); !strings.Contains(body, "Create your account") && !strings.Contains(body, "Confirm password") {
+		t.Errorf("without signing in: got %s", body)
+	}
+	if _, err := c.PostForm(srv.URL+"/setup", url.Values{"username": {"amine"}, "password": {"correct horse"}, "confirm": {"correct horse"}}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := send("@file", "a.sql", "CREATE TABLE"); code != 422 || !strings.Contains(body, "a.sql is not a PostgreSQL dump") {
+		t.Errorf("SQL: got %d %s", code, body)
+	}
+	if code, body := send("@file", "", ""); code != 422 || !strings.Contains(body, "Choose the dump file") {
+		t.Errorf("no file: got %d %s", code, body)
+	}
+	if engine.deployed.Branch != "" {
+		t.Errorf("deployed %+v", engine.deployed)
+	}
+	if code, _ := send("shop-main", "a.dump", big); code != 200 || engine.deployed.From != "shop-main" || engine.deployed.Data != "" {
+		t.Errorf("a copy of a branch: got %d, %+v", code, engine.deployed)
+	}
+	if code, _ := send("@file", "../../my data.dump", big); code != 200 || engine.data != big || filepath.Base(engine.deployed.Data) != "my data.dump" || engine.deployed.From != "" {
+		t.Errorf("got %d, %+v with %d bytes", code, engine.deployed, len(engine.data))
+	}
+
+	for branch, want := range map[string]string{"main": "PGDMP of shop-main", "off": "db is not running"} {
+		res, err := c.Get(srv.URL + "/repos/shop/dump?b=" + branch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		file := strings.Contains(res.Header.Get("Content-Disposition"), `filename="shop-main-`)
+		if !strings.Contains(string(raw), want) || file != (branch == "main") {
+			t.Errorf("%s: got %q %v", branch, raw, res.Header)
+		}
+	}
 }
