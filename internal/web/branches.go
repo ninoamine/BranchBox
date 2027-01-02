@@ -16,6 +16,7 @@ import (
 	"github.com/ninoamine/branchbox/internal/box"
 	"github.com/ninoamine/branchbox/internal/deploy"
 	"github.com/ninoamine/branchbox/internal/repos"
+	"github.com/ninoamine/branchbox/internal/secret"
 	"github.com/ninoamine/branchbox/internal/store"
 )
 
@@ -67,6 +68,11 @@ type branchView struct {
 	Shown      *store.Job // the job whose output is on the page
 	Output     *deploy.Output
 	Busy       bool
+	Settings   []string // of this branch only
+	Shared     []string // of the repository
+	Locked     string   // why they cannot be read
+	// What was typed into a form that was refused.
+	NewSettings string
 }
 
 type logsView struct {
@@ -135,6 +141,16 @@ func (u *UI) showBranch(w http.ResponseWriter, r *http.Request, status int, prob
 		u.branchError(w, r, err)
 		return
 	}
+	if v.Shared, v.Locked, err = u.settingNames(r.Context(), v.Repo, ""); err == nil && v.Locked == "" {
+		v.Settings, v.Locked, err = u.settingNames(r.Context(), v.Repo, v.Name)
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if problem != "" {
+		v.NewSettings = r.PostFormValue("settings")
+	}
 	env := box.EnvName(v.Repo, v.Name)
 	if v.Jobs, err = u.Jobs.Jobs(r.Context(), env); err != nil {
 		fail(w, err)
@@ -152,7 +168,7 @@ func (u *UI) showBranch(w http.ResponseWriter, r *http.Request, status int, prob
 			return
 		}
 	}
-	u.render(w, r, status, "branch", view{Err: problem, Branch: v})
+	u.render(w, r, status, "branch", view{Err: problem, Branch: v, NoKey: !u.Repos.CanKeepSecrets()})
 }
 
 func (u *UI) branchAction(w http.ResponseWriter, r *http.Request) {
@@ -179,6 +195,20 @@ func (u *UI) branchAction(w http.ResponseWriter, r *http.Request) {
 	switch q.Action {
 	case "cancel":
 		u.Jobs.Cancel(box.EnvName(v.Repo, v.Name))
+	case "settings":
+		err := u.Repos.ChangeSettings(r.Context(), v.Repo, v.Name, r.PostFormValue("settings"), r.PostForm["remove"])
+		if bad := (repos.Invalid{}); errors.As(err, &bad) {
+			u.showBranch(w, r, http.StatusUnprocessableEntity, bad.Error())
+			return
+		}
+		if errors.Is(err, secret.ErrNoKey) || errors.Is(err, secret.ErrWrongKey) {
+			u.showBranch(w, r, http.StatusConflict, err.Error()+".")
+			return
+		}
+		if err != nil {
+			u.repoError(w, r, err)
+			return
+		}
 	case "auto":
 		if v.Env == nil {
 			break // deleted in the meantime

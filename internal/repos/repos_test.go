@@ -173,13 +173,30 @@ func TestService(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.ChangeSettings(ctx, name, "B=2\nA=3", []string{"PASSWORD"}); err != nil {
+	if err := s.ChangeSettings(ctx, name, "", "B=2\nA=3", []string{"PASSWORD"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.Settings(ctx, name); err != nil || !reflect.DeepEqual(got, []Setting{{"A", "3"}, {"B", "2"}}) {
+	if got, err := s.Settings(ctx, name, ""); err != nil || !reflect.DeepEqual(got, []Setting{{"A", "3"}, {"B", "2"}}) {
 		t.Errorf("got %v, %v", got, err)
 	}
-	if got, err := s.EnvFile(ctx, name); err != nil || got != "A=3\nB=2\n" {
+	if err := s.ChangeSettings(ctx, name, "feature", "B=own\nC=4", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.EnvFile(ctx, name, "feature"); err != nil || got != "A=3\nB=own\nC=4\n" {
+		t.Errorf("a branch with its own settings: got %q, %v", got, err)
+	}
+	if err := s.ChangeSettings(ctx, name, "gone", "D=5", nil); err != nil {
+		t.Fatal(err)
+	}
+	for branch, want := range map[string]int{"feature": 2, "gone": 0} {
+		if err := s.ForgetBranch(ctx, name, branch); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Settings(ctx, name, branch); err != nil || len(got) != want {
+			t.Errorf("%s keeps %v, %v", branch, got, err)
+		}
+	}
+	if got, err := s.EnvFile(ctx, name, "trunk"); err != nil || got != "A=3\nB=2\n" {
 		t.Errorf("got %q, %v", got, err)
 	}
 	if err := s.Update(ctx, name); err != nil {
@@ -194,7 +211,7 @@ func TestService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := other.ChangeSettings(ctx, name, "C=1", nil); !errors.Is(err, secret.ErrWrongKey) {
+	if err := other.ChangeSettings(ctx, name, "", "C=1", nil); !errors.Is(err, secret.ErrWrongKey) {
 		t.Errorf("got %v", err)
 	}
 	refused(other.Update(ctx, name), "BRANCHBOX_SECRET_KEY")

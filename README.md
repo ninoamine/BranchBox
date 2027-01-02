@@ -166,7 +166,8 @@ branch is used.
   create a [fine-grained token](https://github.com/settings/personal-access-tokens/new)
   for only that repository, with the permission *Contents: Read-only*.
 - **Settings** are what you have in the `.env` file on your machine. A branch gets
-  them each time you deploy it.
+  them each time you deploy it. On its page, a branch can have settings of its own,
+  which are added to those of the repository or replace them.
 - **Pushes:** BranchBox looks for them every minute. For each branch you choose, when
   you deploy it or later on its page, whether new commits are deployed automatically.
   It is off at first. The data is kept, so new migrations run on it. A branch that you

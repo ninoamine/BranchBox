@@ -271,6 +271,16 @@ func TestDumps(t *testing.T) {
 	if _, err := c.PostForm(srv.URL+"/setup", url.Values{"username": {"amine"}, "password": {"correct horse"}, "confirm": {"correct horse"}}); err != nil {
 		t.Fatal(err)
 	}
+	// Without a key there are no settings to keep.
+	res, err := c.PostForm(page, url.Values{"action": {"settings"}, "settings": {"A=1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 422 || !strings.Contains(string(raw), "BRANCHBOX_SECRET_KEY is not set") || !strings.Contains(string(raw), ">A=1</textarea>") {
+		t.Errorf("settings without a key: got %d %s", res.StatusCode, raw)
+	}
 	if code, body := send("@file", "a.sql", "CREATE TABLE"); code != 422 || !strings.Contains(body, "a.sql is not a PostgreSQL dump") {
 		t.Errorf("SQL: got %d %s", code, body)
 	}

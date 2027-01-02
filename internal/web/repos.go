@@ -96,21 +96,26 @@ func (u *UI) showRepo(w http.ResponseWriter, r *http.Request, status int, proble
 	if n := len(v.Branches); n > maxBranches {
 		v.Branches, v.More = v.Branches[:maxBranches], n-maxBranches
 	}
-	settings, err := u.Repos.Settings(ctx, x.Name)
-	switch {
-	case errors.Is(err, secret.ErrNoKey) || errors.Is(err, secret.ErrWrongKey):
-		v.Locked = err.Error()
-	case err != nil:
+	if v.Settings, v.Locked, err = u.settingNames(ctx, x.Name, ""); err != nil {
 		fail(w, err)
 		return
-	}
-	for _, s := range settings {
-		v.Settings = append(v.Settings, s.Name)
 	}
 	// A page that reloads would lose what is being typed, so it only does
 	// while there is nothing to see yet, or after "Update now".
 	u.render(w, r, status, "repo", view{Err: problem, Repo: v, NoKey: !u.Repos.CanKeepSecrets(),
 		Reload: x.Fetching && problem == "" && (x.Fetched.IsZero() || r.URL.Query().Has("updating"))})
+}
+
+// settingNames lists settings without their values, or says why they are locked.
+func (u *UI) settingNames(ctx context.Context, repo, branch string) (names []string, locked string, err error) {
+	list, err := u.Repos.Settings(ctx, repo, branch)
+	if errors.Is(err, secret.ErrNoKey) || errors.Is(err, secret.ErrWrongKey) {
+		return nil, err.Error(), nil
+	}
+	for _, s := range list {
+		names = append(names, s.Name)
+	}
+	return names, "", err
 }
 
 func (u *UI) repoError(w http.ResponseWriter, r *http.Request, err error) {
@@ -154,7 +159,7 @@ func (u *UI) saveSettings(ctx context.Context, name string, r *http.Request) err
 	if err := r.ParseForm(); err != nil {
 		return err
 	}
-	return u.Repos.ChangeSettings(ctx, name, r.PostFormValue("settings"), r.PostForm["remove"])
+	return u.Repos.ChangeSettings(ctx, name, "", r.PostFormValue("settings"), r.PostForm["remove"])
 }
 
 func (u *UI) saveToken(ctx context.Context, name string, r *http.Request) error {

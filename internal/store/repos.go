@@ -67,6 +67,27 @@ func (s *Store) SetSettings(ctx context.Context, name string, settings []byte) e
 	return s.one(ErrNotFound, ctx, "UPDATE repos SET settings = ? WHERE name = ?", settings, name)
 }
 
+// BranchSettings returns the encrypted settings of one branch, or nil.
+func (s *Store) BranchSettings(ctx context.Context, repo, branch string) ([]byte, error) {
+	var out []byte
+	err := s.db.QueryRowContext(ctx, "SELECT settings FROM branch_settings WHERE repo = ? AND branch = ?", repo, branch).Scan(&out)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return out, err
+}
+
+// SetBranchSettings replaces them; nil removes them.
+func (s *Store) SetBranchSettings(ctx context.Context, repo, branch string, settings []byte) error {
+	if settings == nil {
+		_, err := s.db.ExecContext(ctx, "DELETE FROM branch_settings WHERE repo = ? AND branch = ?", repo, branch)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, "INSERT INTO branch_settings (repo, branch, settings) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET settings = excluded.settings",
+		repo, branch, settings)
+	return err
+}
+
 // SetFetched records the outcome of a fetch; problem is empty for a success.
 func (s *Store) SetFetched(ctx context.Context, name string, at time.Time, problem string) error {
 	if problem != "" {

@@ -53,6 +53,12 @@ var migrations = []string{
 	`CREATE TABLE auto_deploy (
 		env TEXT PRIMARY KEY -- an environment that pushes update
 	);`,
+	`CREATE TABLE branch_settings (
+		repo     TEXT NOT NULL REFERENCES repos ON DELETE CASCADE,
+		branch   TEXT NOT NULL,
+		settings BLOB NOT NULL, -- encrypted
+		PRIMARY KEY (repo, branch)
+	);`,
 }
 
 // Store is safe for concurrent use.

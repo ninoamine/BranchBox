@@ -22,7 +22,7 @@
 {{if not .Fetched.IsZero}}<p class="hint">Updated {{ago .Fetched}}. BranchBox looks for pushes every minute.</p>{{end}}
 <h2>Settings</h2>
 <section class="card">{{if .Locked}}<p class="error">{{.Locked}}. Start BranchBox with the key you used before. If it is lost, remove this repository and connect it again.</p>{{else}}
-<p class="hint">Branches get them as their .env file. A branch that is deployed gets changes the next time you deploy it.</p>
+<p class="hint">All branches get them as their .env file. A branch can have settings of its own, on its page. A branch that is deployed gets changes the next time you deploy it.</p>
 <form method="post" action="/repos/{{.Name}}/settings">
 {{if .Settings}}<fieldset><legend>Saved settings. Their values are not shown.</legend>
 {{range .Settings}}<label class="check"><code>{{.}}</code><span><input type="checkbox" name="remove" value="{{.}}" aria-label="Remove {{.}}"> Remove</span></label>{{end}}</fieldset>
