@@ -150,10 +150,9 @@ BranchBox runs in a container: you connect repositories and deploy their branche
 from the page, into the same Docker. You choose which branches
 update themselves when you push.
 
-In a clone of this repository, create a key once, then start BranchBox:
+In a clone of this repository:
 
 ```
-echo "BRANCHBOX_SECRET_KEY=$(openssl rand -hex 32)" >> .env
 docker compose up -d --build
 ```
 
@@ -186,10 +185,15 @@ branch is used.
   image that contains only its program has no shell.
 - **Files outside the repository:** a Compose file that mounts something from your
   home folder, such as `~/.kube`, gets an empty folder instead.
-- **Secrets:** the token and the settings are encrypted with `BRANCHBOX_SECRET_KEY`,
-  and the page never shows them again. Keep the key: with another one, you have to
-  enter them again. The settings of a deployed branch are also in the clear in
+- **Secrets:** the token and the settings are encrypted, and the page never shows them
+  again. BranchBox creates the key in its volume, so a copy of the whole volume can be
+  read. To keep the key apart, put a `BRANCHBOX_SECRET_KEY` of at least 16 characters
+  in the `.env` file before you start BranchBox, for example from
+  `openssl rand -hex 32`. Then do not lose it: with another key, you have to enter the
+  secrets again. The settings of a deployed branch are also in the clear in
   BranchBox's volume and in the branch's containers, because the app reads them there.
+- **Password:** click your name to change it. If you forgot it, run
+  `docker compose exec branchbox branchbox reset-password` to get a new one.
 - **Address:** one port serves everything, the UI on `localhost` and each branch on
   `<repository>-<branch>.localhost`. Choose another port with `BRANCHBOX_PORT`.
 - **Access:** BranchBox controls Docker through `/var/run/docker.sock`, and whoever

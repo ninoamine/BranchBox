@@ -143,6 +143,27 @@ func (s *Store) UserByName(ctx context.Context, name string) (*User, error) {
 	return user(s.db.QueryRowContext(ctx, "SELECT id, name, hash FROM users WHERE name = ?", name))
 }
 
+// OnlyUser returns the account, or ErrNotFound before it is created.
+func (s *Store) OnlyUser(ctx context.Context) (*User, error) {
+	return user(s.db.QueryRowContext(ctx, "SELECT id, name, hash FROM users ORDER BY id LIMIT 1"))
+}
+
+// SetPassword also ends the user's sessions, except the one of keep.
+func (s *Store) SetPassword(ctx context.Context, userID int64, hash string, keep []byte) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() // does nothing after the commit
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET hash = ? WHERE id = ?", hash, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id = ? AND token IS NOT ?", userID, keep); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func user(row *sql.Row) (*User, error) {
 	u := &User{}
 	err := row.Scan(&u.ID, &u.Name, &u.Hash)

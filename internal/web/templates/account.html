@@ -1,0 +1,11 @@
+{{define "content"}}<p class="crumb"><a href="/">Repositories</a></p>
+<h1>Your account</h1>
+{{with .Err}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{if .Done}}<p class="note" role="status">Your password is changed. Other browsers were signed out.</p>{{end}}
+<form method="post" action="/account" class="card">
+<input type="hidden" name="username" autocomplete="username" value="{{.User}}">
+<label for="o">Current password</label><input id="o" name="current" type="password" autocomplete="current-password" required>
+<label for="p">New password</label><input id="p" name="password" type="password" autocomplete="new-password" minlength="10" aria-describedby="ph" required>
+<p class="hint" id="ph">At least 10 characters</p>
+<label for="c">Confirm the new password</label><input id="c" name="confirm" type="password" autocomplete="new-password" required>
+<button>Change password</button></form>{{end}}

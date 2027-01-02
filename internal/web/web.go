@@ -51,7 +51,7 @@ type userKey struct{}
 func (u *UI) Handler() http.Handler {
 	u.pages = map[string]*template.Template{}
 	funcs := template.FuncMap{"ago": ago, "took": took}
-	for _, p := range []string{"login", "setup", "home", "connect", "repo", "branch", "logs", "terminal", "missing"} {
+	for _, p := range []string{"login", "setup", "home", "connect", "repo", "branch", "logs", "terminal", "account", "missing"} {
 		u.pages[p] = template.Must(template.New("").Funcs(funcs).ParseFS(assets, "templates/base.html", "templates/"+p+".html"))
 	}
 	mux := http.NewServeMux()
@@ -61,6 +61,8 @@ func (u *UI) Handler() http.Handler {
 	mux.HandleFunc("GET /login", u.loginPage)
 	mux.HandleFunc("POST /login", u.login)
 	mux.HandleFunc("POST /logout", u.signedIn(u.logout))
+	mux.HandleFunc("GET /account", u.signedIn(u.accountPage))
+	mux.HandleFunc("POST /account", u.signedIn(u.changePassword))
 	mux.HandleFunc("GET /{$}", u.signedIn(u.home))
 	mux.HandleFunc("GET /connect", u.signedIn(u.connectPage))
 	mux.HandleFunc("POST /connect", u.signedIn(u.connect))
@@ -95,6 +97,7 @@ func (u *UI) Handler() http.Handler {
 type view struct {
 	User     string
 	Err      string
+	Done     bool   // what was asked for is done
 	Name     string // the username typed before
 	Checks   []box.Check
 	Repos    []*repos.Repo
@@ -200,6 +203,66 @@ func (u *UI) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
+func badPassword(pass, confirm string) string {
+	switch {
+	case utf8.RuneCountInString(pass) < minPassword:
+		return "The password needs at least 10 characters."
+	case len(pass) > maxPassword:
+		return "The password is too long; 72 characters is the most."
+	case pass != confirm:
+		return "The two passwords differ."
+	}
+	return ""
+}
+
+// ResetPassword gives the account a new random password, for somebody who
+// forgot theirs but can run commands on the machine.
+func ResetPassword(ctx context.Context, s *store.Store) (name, pass string, err error) {
+	usr, err := s.OnlyUser(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	pass = strings.ToLower(rand.Text())
+	hash, err := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.DefaultCost)
+	if err != nil {
+		return "", "", err
+	}
+	return usr.Name, pass, s.SetPassword(ctx, usr.ID, string(hash), nil)
+}
+
+func (u *UI) accountPage(w http.ResponseWriter, r *http.Request) {
+	u.render(w, r, http.StatusOK, "account", view{Done: r.URL.Query().Has("changed")})
+}
+
+func (u *UI) changePassword(w http.ResponseWriter, r *http.Request) {
+	usr := r.Context().Value(userKey{}).(*store.User)
+	pass := r.PostFormValue("password")
+	problem := ""
+	if bcrypt.CompareHashAndPassword([]byte(usr.Hash), []byte(r.PostFormValue("current"))) != nil {
+		problem = "The current password is wrong."
+	} else {
+		problem = badPassword(pass, r.PostFormValue("confirm"))
+	}
+	if problem != "" {
+		u.render(w, r, http.StatusUnprocessableEntity, "account", view{Err: problem})
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.DefaultCost)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	c, err := r.Cookie(cookieName)
+	if err == nil {
+		err = u.Store.SetPassword(r.Context(), usr.ID, string(hash), hashToken(c.Value))
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	http.Redirect(w, r, "/account?changed", http.StatusSeeOther)
+}
+
 func (u *UI) setupPage(w http.ResponseWriter, r *http.Request) {
 	has, err := u.Store.HasUser(r.Context())
 	switch {
@@ -218,12 +281,8 @@ func (u *UI) setup(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case name == "" || len(name) > 64:
 		problem = "Choose a username of up to 64 characters."
-	case utf8.RuneCountInString(pass) < minPassword:
-		problem = "The password needs at least 10 characters."
-	case len(pass) > maxPassword:
-		problem = "The password is too long; 72 characters is the most."
-	case pass != r.FormValue("confirm"):
-		problem = "The two passwords differ."
+	default:
+		problem = badPassword(pass, r.FormValue("confirm"))
 	}
 	if problem != "" {
 		u.render(w, r, http.StatusUnprocessableEntity, "setup", view{Err: problem, Name: name})

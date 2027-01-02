@@ -310,3 +310,72 @@ func TestDumps(t *testing.T) {
 		}
 	}
 }
+
+func TestPassword(t *testing.T) {
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, _, err := ResetPassword(t.Context(), db); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("without an account: %v", err)
+	}
+	srv := httptest.NewServer((&UI{Store: db}).Handler())
+	defer srv.Close()
+	post := func(c *http.Client, path string, form url.Values) (int, string) {
+		t.Helper()
+		res, err := c.PostForm(srv.URL+path, form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(raw)
+	}
+	// Redirects are not followed: the first page needs more than this test has.
+	client := func() *http.Client {
+		jar, _ := cookiejar.New(nil)
+		return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	signedIn := func(c *http.Client) bool {
+		res, err := c.Get(srv.URL + "/account")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode == 200
+	}
+	login := func(pass string) *http.Client {
+		c := client()
+		post(c, "/login", url.Values{"username": {"amine"}, "password": {pass}})
+		return c
+	}
+	a := client()
+	post(a, "/setup", url.Values{"username": {"amine"}, "password": {"the first one"}, "confirm": {"the first one"}})
+	b := login("the first one")
+	if !signedIn(a) || !signedIn(b) {
+		t.Fatal("not signed in")
+	}
+	for _, x := range []struct{ current, pass, confirm, want string }{
+		{"a wrong one", "the second one", "the second one", "current password is wrong"},
+		{"the first one", "short", "short", "at least 10"},
+		{"the first one", "the second one", "the third one", "differ"},
+	} {
+		if code, body := post(a, "/account", url.Values{"current": {x.current}, "password": {x.pass}, "confirm": {x.confirm}}); code != 422 || !strings.Contains(body, x.want) {
+			t.Errorf("%+v: got %d %s", x, code, body)
+		}
+	}
+	if code, _ := post(a, "/account", url.Values{"current": {"the first one"}, "password": {"the second one"}, "confirm": {"the second one"}}); code != 303 {
+		t.Errorf("got %d", code)
+	}
+	if !signedIn(a) || signedIn(b) || signedIn(login("the first one")) || !signedIn(login("the second one")) {
+		t.Error("the change did not apply, or signed out the wrong browser")
+	}
+	name, pass, err := ResetPassword(t.Context(), db)
+	if err != nil || name != "amine" {
+		t.Fatalf("got %q, %v", name, err)
+	}
+	if signedIn(a) || signedIn(login("the second one")) || !signedIn(login(pass)) {
+		t.Error("the reset did not apply")
+	}
+}

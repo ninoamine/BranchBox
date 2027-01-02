@@ -26,6 +26,7 @@ usage:
   branchbox down <branch>           remove the containers, keep the databases
   branchbox delete <branch>         remove everything, databases included
   branchbox serve                   run the web version, inside its own container
+  branchbox reset-password          give the web version's account a new password
 
 options of up:
   --data <file>   start the branch's new databases with this PostgreSQL dump
@@ -41,12 +42,14 @@ options of logs:
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if len(os.Args) == 2 && os.Args[1] == "serve" {
-		if err := serve(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "error:", err)
-			os.Exit(1)
+	if len(os.Args) == 2 {
+		if do := map[string]func(context.Context) error{"serve": serve, "reset-password": resetPassword}[os.Args[1]]; do != nil {
+			if err := do(ctx); err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+				os.Exit(1)
+			}
+			return
 		}
-		return
 	}
 	if err := run(ctx, os.Args[1:]); err != nil {
 		if exit := (box.ExitError{}); errors.As(err, &exit) {

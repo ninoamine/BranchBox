@@ -88,6 +88,14 @@ func (s *Store) SetBranchSettings(ctx context.Context, repo, branch string, sett
 	return err
 }
 
+// HasSecrets reports whether anything encrypted is stored.
+func (s *Store) HasSecrets(ctx context.Context) (bool, error) {
+	var yes bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM repos WHERE token IS NOT NULL OR settings IS NOT NULL)
+		OR EXISTS (SELECT 1 FROM branch_settings)`).Scan(&yes)
+	return yes, err
+}
+
 // SetFetched records the outcome of a fetch; problem is empty for a success.
 func (s *Store) SetFetched(ctx context.Context, name string, at time.Time, problem string) error {
 	if problem != "" {
