@@ -40,7 +40,10 @@ if (!out?.dataset.running) {
 // A large dump takes a while to arrive.
 for (const form of document.querySelectorAll('form[enctype="multipart/form-data"]')) {
   const file = form.elements.dump;
-  form.elements.from.addEventListener("change", (e) => (file.required = e.target.value === "@file"));
+  const from = form.elements.from;
+  const check = () => (file.required = from.value === "@file");
+  from.addEventListener("change", check);
+  check();
   form.addEventListener("submit", (e) => {
     if (!file.files.length) return;
     // Once the form is on its way, because a disabled button is left out of it.

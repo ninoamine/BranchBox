@@ -194,7 +194,7 @@ func (m *Manager) fill(ctx context.Context, s *state, cfg *Config) error {
 			return ctx.Err()
 		}
 		return fmt.Errorf("could not load %s into %s: %w\n%s", s.Data, service, err,
-			m.advice("Try another dump: branchbox up "+s.Branch+" --data <file>", "Start over with other data."))
+			m.advice("Try another dump: branchbox up "+s.Branch+" --data <file>", "Redeploy with other data."))
 	}
 	return nil
 }
