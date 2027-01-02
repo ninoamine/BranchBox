@@ -19,6 +19,8 @@ import (
 type engine struct {
 	deploy func(context.Context, box.Deployment, io.Writer) error
 	envs   []box.Environment
+	down   []box.Environment
+	resume []string
 }
 
 func (e *engine) Deploy(ctx context.Context, d box.Deployment, w io.Writer) error {
@@ -26,6 +28,13 @@ func (e *engine) Deploy(ctx context.Context, d box.Deployment, w io.Writer) erro
 }
 func (e *engine) Stop(context.Context, string, io.Writer) error   { return nil }
 func (e *engine) Delete(context.Context, string, io.Writer) error { return nil }
+func (e *engine) Resume(_ context.Context, name string, _ io.Writer) error {
+	e.resume = append(e.resume, name)
+	return nil
+}
+func (e *engine) Interrupted(context.Context, string) ([]box.Environment, error) {
+	return e.down, nil
+}
 func (e *engine) Environments(context.Context, string) ([]box.Environment, error) {
 	return e.envs, nil
 }
@@ -168,6 +177,15 @@ func TestJobs(t *testing.T) {
 	}
 	if jobs, _ := s.Jobs(ctx, env); len(jobs) != 0 {
 		t.Errorf("kept %v", jobs)
+	}
+
+	e.down = []box.Environment{{Name: env, Branch: "feature/x"}}
+	if err := s.ResumeAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.Wait()
+	if j := last(); len(e.resume) != 1 || e.resume[0] != env || j.Action != Resume || j.Cause != Restarted || j.Status != store.Succeeded {
+		t.Errorf("resumed %v: %+v", e.resume, j)
 	}
 
 	e.envs = []box.Environment{{Name: env}}

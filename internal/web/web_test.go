@@ -46,6 +46,10 @@ func (f *fakeServer) Deploy(_ context.Context, d box.Deployment, w io.Writer) er
 }
 func (f *fakeServer) Stop(context.Context, string, io.Writer) error   { return nil }
 func (f *fakeServer) Delete(context.Context, string, io.Writer) error { return nil }
+func (f *fakeServer) Resume(context.Context, string, io.Writer) error { return nil }
+func (f *fakeServer) Interrupted(context.Context, string) ([]box.Environment, error) {
+	return nil, nil
+}
 func (f *fakeServer) Environments(context.Context, string) ([]box.Environment, error) {
 	return f.envs, nil
 }

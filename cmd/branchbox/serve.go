@@ -58,6 +58,9 @@ func serve(ctx context.Context) error {
 		// The UI is still useful, for example to delete the branch in question.
 		log.Printf("could not reconnect to the running branches: %v", err)
 	}
+	if err := jobs.ResumeAll(ctx); err != nil {
+		log.Printf("could not start the branches that were running before: %v", err)
+	}
 	watching := make(chan struct{})
 	go func() {
 		defer close(watching)

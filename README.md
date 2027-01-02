@@ -178,6 +178,8 @@ branch is used.
   with other data* replaces the data of a deployed branch in the same ways. *Download
   data* gives you the PostgreSQL database of a running branch as such a file. Dumps are
   not encrypted.
+- **Restarts:** after your machine or Docker restarts, BranchBox starts the branches
+  again that were running, as they were. Those that you stopped stay stopped.
 - **Terminal:** on a branch's page you can open a shell in one of its services, for
   example to run `psql`. Leaving the page ends it, with what was started from it. An
   image that contains only its program has no shell.
