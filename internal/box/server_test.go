@@ -309,11 +309,38 @@ configs: {extra: {file: ./extra.txt}}
 	if got := get(again); got != "from the repository" {
 		t.Errorf("after a restart: got %q", got)
 	}
+	interrupted := func() int {
+		t.Helper()
+		list, err := again.Interrupted(ctx, bare)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+	if n := interrupted(); n != 0 {
+		t.Errorf("%d interrupted while it is running", n)
+	}
+	id := in("hostname")
+	if _, err := docker(ctx, "stop", "branchboxd-e2e-main-web-1"); err != nil {
+		t.Fatal(err)
+	}
+	if n := interrupted(); n != 1 {
+		t.Errorf("got %d interrupted, want 1", n)
+	}
+	if err := again.Resume(ctx, "e2e-main", &log); err != nil {
+		t.Fatalf("%v\n%s", err, log.String())
+	}
+	if got := get(again); got != "from the repository" || in("hostname") != id {
+		t.Errorf("after resuming: got %q from %s, before %s", got, in("hostname"), id)
+	}
 	if err := again.Stop(ctx, "e2e-main", &log); err != nil {
 		t.Error(err)
 	}
 	if list, err := again.Environments(ctx, ""); err != nil || len(list) != 1 || list[0].Status != "stopped" {
 		t.Errorf("got %+v, %v", list, err)
+	}
+	if n := interrupted(); n != 0 {
+		t.Errorf("%d interrupted after it was stopped", n)
 	}
 	if strings.Contains(log.String(), "branchbox up") {
 		t.Errorf("the page has no commands:\n%s", log.String())

@@ -15,9 +15,27 @@ import (
 
 // Why BranchBox starts a job on its own.
 const (
-	Pushed = "push"
-	Gone   = "gone" // the branch was deleted at the Git host
+	Pushed    = "push"
+	Gone      = "gone"    // the branch was deleted at the Git host
+	Restarted = "restart" // Docker or the machine was restarted
 )
+
+// ResumeAll starts the branches that were running when Docker stopped.
+func (s *Service) ResumeAll(ctx context.Context) error {
+	list, err := s.repos.List(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, r := range list {
+		envs, err := s.engine.Interrupted(ctx, s.repos.Path(r.Name))
+		errs = append(errs, err)
+		for _, e := range envs {
+			errs = append(errs, s.Start(ctx, Request{Repo: r.Name, Branch: e.Branch, Action: Resume, Cause: Restarted}))
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // Watch looks for pushes to every repository until ctx ends.
 func (s *Service) Watch(ctx context.Context, every time.Duration) {

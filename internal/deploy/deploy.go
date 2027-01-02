@@ -26,6 +26,7 @@ const (
 	Deploy = "deploy"
 	Stop   = "stop"
 	Delete = "delete"
+	Resume = "resume" // start the containers as they were
 )
 
 const (
@@ -39,7 +40,9 @@ type Engine interface {
 	Deploy(context.Context, box.Deployment, io.Writer) error
 	Stop(ctx context.Context, name string, w io.Writer) error
 	Delete(ctx context.Context, name string, w io.Writer) error
+	Resume(ctx context.Context, name string, w io.Writer) error
 	Environments(ctx context.Context, gitDir string) ([]box.Environment, error)
+	Interrupted(ctx context.Context, gitDir string) ([]box.Environment, error)
 }
 
 // Service is safe for concurrent use.
@@ -167,7 +170,7 @@ func (s *Service) run(ctx context.Context, env string, q Request, out io.Writer)
 		return s.engine.Stop(ctx, env, out)
 	case Delete:
 		return s.engine.Delete(ctx, env, out)
-	case Deploy:
+	case Deploy, Resume:
 	default:
 		return fmt.Errorf("unknown action %q", q.Action)
 	}
@@ -182,6 +185,9 @@ func (s *Service) run(ctx context.Context, env string, q Request, out io.Writer)
 		}
 	}
 	defer func() { <-s.slots }()
+	if q.Action == Resume {
+		return s.engine.Resume(ctx, env, out)
+	}
 	fmt.Fprintln(out, "Getting the latest commits")
 	if err := s.repos.Update(ctx, q.Repo); ctx.Err() != nil {
 		return ctx.Err()
