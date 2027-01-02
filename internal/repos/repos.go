@@ -132,7 +132,7 @@ func (s *Service) Connect(ctx context.Context, in Input) (string, error) {
 	if r.Token, err = s.sealToken(r, token); err != nil {
 		return "", err
 	}
-	if r.Settings, err = s.sealSettings(name, settings); err != nil {
+	if r.Settings, err = s.sealSettings(owner(name, ""), settings); err != nil {
 		return "", err
 	}
 	if _, err := s.store.Repo(ctx, name); err == nil {
@@ -182,7 +182,15 @@ func (s *Service) sealToken(r *store.Repo, token string) ([]byte, error) {
 	return s.seal([]byte(token), "token/"+r.Name)
 }
 
-func (s *Service) sealSettings(name string, list []Setting) ([]byte, error) {
+// owner says whose settings are encrypted. A repository's name has no slash.
+func owner(name, branch string) string {
+	if branch == "" {
+		return "settings/" + name
+	}
+	return "settings/" + name + "/" + branch
+}
+
+func (s *Service) sealSettings(owner string, list []Setting) ([]byte, error) {
 	if len(list) == 0 {
 		return nil, nil
 	}
@@ -190,7 +198,7 @@ func (s *Service) sealSettings(name string, list []Setting) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.seal(raw, "settings/"+name)
+	return s.seal(raw, owner)
 }
 
 func (s *Service) seal(plain []byte, owner string) ([]byte, error) {
@@ -201,13 +209,23 @@ func (s *Service) seal(plain []byte, owner string) ([]byte, error) {
 	return out, err
 }
 
-// Settings returns the repository's settings, in the order they were added.
-func (s *Service) Settings(ctx context.Context, name string) ([]Setting, error) {
+// Settings returns the settings that all branches get, or those that only one
+// branch gets, in the order they were added.
+func (s *Service) Settings(ctx context.Context, name, branch string) ([]Setting, error) {
 	r, err := s.store.Repo(ctx, name)
-	if err != nil || r.Settings == nil {
+	if err != nil {
 		return nil, err
 	}
-	raw, err := s.key.Open(r.Settings, "settings/"+name)
+	sealed := r.Settings
+	if branch != "" {
+		if sealed, err = s.store.BranchSettings(ctx, name, branch); err != nil {
+			return nil, err
+		}
+	}
+	if sealed == nil {
+		return nil, nil
+	}
+	raw, err := s.key.Open(sealed, owner(name, branch))
 	if err != nil {
 		return nil, err
 	}
@@ -215,9 +233,17 @@ func (s *Service) Settings(ctx context.Context, name string) ([]Setting, error) 
 	return out, json.Unmarshal(raw, &out)
 }
 
-// EnvFile returns the settings as the text of an .env file.
-func (s *Service) EnvFile(ctx context.Context, name string) (string, error) {
-	list, err := s.Settings(ctx, name)
+// EnvFile returns what a branch gets as the text of an .env file. Its own
+// settings replace those of the repository.
+func (s *Service) EnvFile(ctx context.Context, name, branch string) (string, error) {
+	list, err := s.Settings(ctx, name, "")
+	if err != nil {
+		return "", err
+	}
+	own, err := s.Settings(ctx, name, branch)
+	for _, x := range own {
+		list = set(list, x)
+	}
 	var b strings.Builder
 	for _, x := range list {
 		b.WriteString(x.Name + "=" + x.Value + "\n")
@@ -226,13 +252,14 @@ func (s *Service) EnvFile(ctx context.Context, name string) (string, error) {
 }
 
 // ChangeSettings removes the named settings, then adds or replaces those in
-// text, which is written like an .env file.
-func (s *Service) ChangeSettings(ctx context.Context, name, text string, remove []string) error {
+// text, which is written like an .env file. They are those of one branch, or
+// with "" those of the repository.
+func (s *Service) ChangeSettings(ctx context.Context, name, branch, text string, remove []string) error {
 	changes, err := ParseSettings(text)
 	if err != nil {
 		return Invalid{Msg: err.Error()}
 	}
-	list, err := s.Settings(ctx, name)
+	list, err := s.Settings(ctx, name, branch)
 	if err != nil {
 		return err
 	}
@@ -240,11 +267,28 @@ func (s *Service) ChangeSettings(ctx context.Context, name, text string, remove 
 	for _, c := range changes {
 		list = set(list, c)
 	}
-	sealed, err := s.sealSettings(name, list)
+	sealed, err := s.sealSettings(owner(name, branch), list)
 	if err != nil {
 		return err
 	}
+	if branch != "" {
+		return s.store.SetBranchSettings(ctx, name, branch, sealed)
+	}
 	return s.store.SetSettings(ctx, name, sealed)
+}
+
+// ForgetBranch deletes the settings of a branch if the repository no longer has
+// it. Until then they are kept for the next deployment.
+func (s *Service) ForgetBranch(ctx context.Context, name, branch string) error {
+	r, err := s.Get(ctx, name)
+	if err != nil || r.Fetched.IsZero() {
+		return err
+	}
+	list, err := s.Branches(ctx, r)
+	if err != nil || slices.ContainsFunc(list, func(b Branch) bool { return b.Name == branch }) {
+		return err
+	}
+	return s.store.SetBranchSettings(ctx, name, branch, nil)
 }
 
 // ChangeToken replaces the access token after checking it, or removes it if it

@@ -34,6 +34,15 @@
 {{template "file"}}
 <p>What is in its databases now is deleted. The latest commit is deployed, and its migrations run on the new data.</p>
 <button class="danger" name="action" value="deploy">Replace the data and redeploy</button></form></details>{{end}}
+{{if and .Latest (not .Busy)}}<details class="card data"{{if .NewSettings}} open{{end}}><summary><b>Settings of this branch</b> {{with .Settings}}{{range $i, $n := .}}{{if $i}}, {{end}}<code>{{$n}}</code>{{end}}{{else}}none of its own{{end}}</summary>
+{{if .Locked}}<p class="error">{{.Locked}}.</p>{{else}}
+<p class="hint">Only this branch gets them in its .env file, on top of the <a href="/repos/{{.Repo}}">settings of the repository</a>{{with .Shared}} ({{range $i, $n := .}}{{if $i}}, {{end}}<code>{{$n}}</code>{{end}}){{end}}. With the same name, the one of the branch is used. {{if .Env}}Changes apply the next time you deploy it.{{end}}</p>
+<form method="post"><input type="hidden" name="b" value="{{.Name}}">
+{{if .Settings}}<fieldset><legend>Saved settings. Their values are not shown.</legend>
+{{range .Settings}}<label class="check"><code>{{.}}</code><span><input type="checkbox" name="remove" value="{{.}}" aria-label="Remove {{.}}"> Remove</span></label>{{end}}</fieldset>{{end}}
+<label for="settings">Add or replace</label>
+<textarea id="settings" name="settings" rows="4" spellcheck="false" autocomplete="off" placeholder="NAME=value"{{if $.NoKey}} disabled{{end}}>{{.NewSettings}}</textarea>
+<button name="action" value="settings"{{if $.NoKey}} disabled{{end}}>Save settings</button></form>{{end}}</details>{{end}}
 {{with .Shown}}<h2>{{if eq .Action "deploy"}}Deployment{{else if eq .Action "stop"}}Stop{{else if eq .Action "resume"}}Start{{else}}Removal{{end}}{{template "cause" .}}, {{ago .Started}} {{template "outcome" .}}</h2>
 {{with .Problem}}<p class="error pre" role="alert">{{.}}</p>{{end}}
 {{with $.Branch.Output}}<pre class="log" tabindex="0" aria-label="Output" data-job="{{$.Branch.Shown.ID}}" data-next="{{.Next}}"{{if not .Done}} data-running="1"{{end}}>{{.Text}}</pre>{{end}}{{end}}

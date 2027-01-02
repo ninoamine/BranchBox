@@ -156,7 +156,7 @@ func (s *Service) Start(ctx context.Context, q Request) (err error) {
 		defer cancel()
 		err := s.run(job, env, q, out)
 		s.DropDump(q.Data)
-		s.finish(job, env, id, q.Action, err, out)
+		s.finish(job, env, id, q, err, out)
 		s.mu.Lock()
 		delete(s.running, env)
 		s.mu.Unlock()
@@ -194,7 +194,7 @@ func (s *Service) run(ctx context.Context, env string, q Request, out io.Writer)
 	} else if err != nil {
 		fmt.Fprintf(out, "warning: %v\nGoing on with what was downloaded before\n", err)
 	}
-	settings, err := s.repos.EnvFile(ctx, q.Repo)
+	settings, err := s.repos.EnvFile(ctx, q.Repo, q.Branch)
 	if err != nil {
 		return err
 	}
@@ -203,7 +203,7 @@ func (s *Service) run(ctx context.Context, env string, q Request, out io.Writer)
 }
 
 // finish records the outcome, also when BranchBox itself is stopping.
-func (s *Service) finish(job context.Context, env string, id int64, action string, err error, out *os.File) {
+func (s *Service) finish(job context.Context, env string, id int64, q Request, err error, out *os.File) {
 	ctx := context.WithoutCancel(s.ctx)
 	status, problem := store.Succeeded, ""
 	switch {
@@ -223,9 +223,9 @@ func (s *Service) finish(job context.Context, env string, id int64, action strin
 		log.Printf("job %d: %v", id, err)
 	}
 	keep := keepJobs
-	if action == Delete && status == store.Succeeded {
+	if q.Action == Delete && status == store.Succeeded {
 		keep = 0
-		if err := s.store.SetAutoDeploy(ctx, env, false); err != nil {
+		if err := errors.Join(s.store.SetAutoDeploy(ctx, env, false), s.repos.ForgetBranch(ctx, q.Repo, q.Branch)); err != nil {
 			log.Printf("job %d: %v", id, err)
 		}
 	}
